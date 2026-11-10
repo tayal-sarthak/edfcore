@@ -6,6 +6,29 @@ alone does not tell you whether you were affected.
 edfcore is pre-1.0. Patch releases have carried behaviour changes where the old behaviour was a
 defect; those are called out below.
 
+## 0.6.326
+
+Four refusals that sent a caller to the wrong fix, and forty-five source lines brought back
+under the 100-column limit. No accepted input changed.
+
+- **A time spelled as text or as ticks.** `gapAt`, `segmentAt` and `sampleAt`, given `"12.5"` or a
+  BigInt tick count, advised passing a number, avoiding a division by zero, or using the recording
+  axis — none of which applies to a value that is the right time in another type. All three now
+  say to convert it: `Number(text)` for a string, the matching `*Seconds` field for ticks.
+- **A chunk signal handed to `isAnnotationLabel`.** `chunk.signals.filter(isAnnotationLabel)` was
+  told to pass `signal.label`, which a chunk signal does not have. It now points at
+  `header.signals[chunkSignal.signalIndex].label`.
+
+Seven message strings had been written as single lines of 104 to 150 columns, which the formatter
+does not break: the records-form advice in both envelope reads, the recording-as-source advice and
+the array-options refusal in `io/source.ts`, and the budget advice in `io/read.ts`,
+`decode/digital.ts` and `decode/physical.ts`. They are split; every message reads as before.
+So are twenty-three more refusals — among them the budget refusals of an envelope and of a record
+read, `fileSource` given an address or an empty path, `httpSource` given another scheme, and
+`mergeChunks` across an overlap or between two files — four diagnostics, two lines of code in
+`cli-run.ts` and `validate.ts`, and nine comments over the limit, among them the note on BigInt
+index spellings that `recording.ts`, `decode/digital.ts` and `sample-locate.ts` share.
+
 ## 0.6.325
 
 Thirty refusals that named the wrong thing — mostly an inspection, an annotation, a source or a
