@@ -75,10 +75,10 @@ function assertAnnotations(annotations: readonly EdfAnnotation[], call: string):
   const first = annotations[0] as { onsetTicksFromFirstRecord?: unknown } | undefined;
   if (annotations.length === 0 || typeof first?.onsetTicksFromFirstRecord === 'bigint') return;
   throw new RangeError(
-    `${call}(): the value at 0 carries no onset, so this is not a list of annotations — and three ` +
-      'of these four calls answer with a list, so a wrong one reads as a recording with nothing in ' +
-      'it. Next: pass the `annotations` field of what readAnnotations(recording, records) resolved ' +
-      'to, or print a list of diagnostics with formatDiagnostics().',
+    `${call}(): the value at 0 carries no onset, so this is not a list of annotations — and ` +
+      'three of these four calls answer with a list, so a wrong one reads as a recording with ' +
+      'nothing in it. Next: pass the `annotations` field of what readAnnotations(recording, ' +
+      'records) resolved to, or print a list of diagnostics with formatDiagnostics().',
   );
 }
 
