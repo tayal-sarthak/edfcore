@@ -189,11 +189,12 @@ export function getStatusSignal(header: EdfHeader): EdfSignal | undefined {
    */
   if (matches.length > 1) {
     throw new EdfAmbiguousChannelError(
-      `this file has ${matches.length} signals labelled ${JSON.stringify(matches[0]?.label ?? '')} ` +
-        `(indices ${matches.map((signal) => signal.index).join(', ')}), so getStatusSignal ` +
-        'cannot choose one — returning the first would date every trigger in the recording to a ' +
-        'channel nobody picked. Next: select the one you mean with getSignal(header, index) and ' +
-        'decode it with decodeDigital() and decodeStatusWord().',
+      `this file has ${matches.length} signals labelled ` +
+        `${JSON.stringify(matches[0]?.label ?? '')} (indices ` +
+        `${matches.map((signal) => signal.index).join(', ')}), so getStatusSignal cannot choose ` +
+        'one — returning the first would date every trigger in the recording to a channel nobody ' +
+        'picked. Next: select the one you mean with getSignal(header, index) and decode it with ' +
+        'decodeDigital() and decodeStatusWord().',
       {
         label: matches[0]?.label.trim() ?? '',
         matchingIndices: matches.map((signal) => signal.index),
