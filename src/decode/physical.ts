@@ -572,9 +572,9 @@ export function clampToDigitalRange(
   if (signal.kind === 'annotations') {
     throw new RangeError(
       `clampToDigitalRange(): signal ${signal.index} (${JSON.stringify(signal.label)}) is this ` +
-        "file's annotations channel. Its region holds TAL text, so it has no samples to clamp and " +
-        'the digital pair it declares is not a range they could be clamped to. Next: pass a signal ' +
-        'from header.dataSignalIndices, and read this channel with readAnnotations().',
+        "file's annotations channel. Its region holds TAL text, so it has no samples to clamp " +
+        'and the digital pair it declares is not a range they could be clamped to. Next: pass a ' +
+        'signal from header.dataSignalIndices, and read this channel with readAnnotations().',
     );
   }
   const low = Math.min(signal.digitalMinimum, signal.digitalMaximum);
