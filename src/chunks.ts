@@ -193,10 +193,10 @@ function assertJoinable(previous: EdfChunk, next: EdfChunk, index: number): void
   if (next.byteOffset !== expectedByteOffset) {
     throw new RangeError(
       `mergeChunks: chunk ${index} begins at byte ${next.byteOffset}, but the chunk before it ` +
-        `ends at ${expectedByteOffset}. Within one recording a record range fixes both numbers, so ` +
-        'these two were read from files whose headers or records are different sizes — different ' +
-        "recordings. Concatenating them would put one file's samples after another's in an array " +
-        'that says it is one run. Next: merge the chunks of each recording separately.',
+        `ends at ${expectedByteOffset}. Within one recording a record range fixes both numbers, ` +
+        'so these two were read from files whose headers or records are different sizes — ' +
+        "different recordings. Concatenating them would put one file's samples after another's " +
+        'in an array that says it is one run. Next: merge the chunks of each recording separately.',
     );
   }
 
