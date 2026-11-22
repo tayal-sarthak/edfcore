@@ -225,8 +225,8 @@ function assertFetchableHref(href: string): void {
   if (protocol !== 'http:' && protocol !== 'https:') {
     throw new EdfSourceError(
       `httpSource(): ${JSON.stringify(href)} is a ${protocol.replace(':', '')} address, and this ` +
-        'adapter reads by asking a server for byte ranges over HTTP. Next: write the scheme out as ' +
-        'http:// or https:// if that is what is missing, or use fileSource(path) from ' +
+        'adapter reads by asking a server for byte ranges over HTTP. Next: write the scheme out ' +
+        'as http:// or https:// if that is what is missing, or use fileSource(path) from ' +
         '"edfcore/node" for a file on disk, blobSource(file) for one a browser handed you, and ' +
         'byteSource(bytes) for one already in memory.',
       { offset: 0, requestedLength: 0 },
