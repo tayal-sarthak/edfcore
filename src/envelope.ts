@@ -565,10 +565,10 @@ export function toPhysicalEnvelope(
    */
   if (!ArrayBuffer.isView((envelope as { counts?: unknown }).counts)) {
     throw new RangeError(
-      'toPhysicalEnvelope(): the envelope has no counts, so it is a physical envelope rather than ' +
-        'a digital one — that is what this function RETURNS, and converting it again would scale ' +
-        'every bound a second time. Next: pass one element of chunk.signals, and hand the pair you ' +
-        'are reusing to the third parameter instead, which is what reuses it.',
+      'toPhysicalEnvelope(): the envelope has no counts, so it is a physical envelope rather ' +
+        'than a digital one — that is what this function RETURNS, and converting it again would ' +
+        'scale every bound a second time. Next: pass one element of chunk.signals, and hand the ' +
+        'pair you are reusing to the third parameter instead, which is what reuses it.',
     );
   }
   /*
