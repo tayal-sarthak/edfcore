@@ -316,8 +316,8 @@ export async function fileSource(path: string): Promise<ClosableByteSource> {
     throw new EdfSourceError(
       `fileSource() was given ${path === '' ? 'an empty path' : 'a path of only whitespace'}, ` +
         'which names no file — an unset shell variable, a missing argv entry and an empty form ' +
-        'field all arrive this way. Next: pass the path to the recording, and check the expression ' +
-        'that produced it rather than the filesystem.',
+        'field all arrive this way. Next: pass the path to the recording, and check the ' +
+        'expression that produced it rather than the filesystem.',
       { offset: 0, requestedLength: 0 },
     );
   }
