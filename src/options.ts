@@ -227,9 +227,10 @@ export function requireBooleanOption(value: unknown, name: string, consequence: 
 export function requireFunctionOption(value: unknown, name: string, purpose: string): void {
   if (value === undefined || typeof value === 'function') return;
   throw new RangeError(
-    `options.${name} must be a function, and was ${describeValue(value)}. It is called ${purpose}, ` +
-      'so this would have failed partway through a traversal that had already begun reading — or ' +
-      'not at all, on a file with nothing to scan. Next: pass the callback, or omit it.',
+    `options.${name} must be a function, and was ${describeValue(value)}. It is called ` +
+      `${purpose}, so this would have failed partway through a traversal that had already ` +
+      'begun reading — or not at all, on a file with nothing to scan. Next: pass the callback, ' +
+      'or omit it.',
   );
 }
 
