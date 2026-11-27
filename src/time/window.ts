@@ -294,11 +294,11 @@ export function resolveTimeWindow(
   const lastSegment = index.segments?.[index.segments.length - 1];
   if (lastSegment !== undefined && lastSegment.endTicks !== timeline.spanTicks) {
     throw new RangeError(
-      `resolveTimeWindow(): the index describes a recording spanning ${lastSegment.endTicks} ticks ` +
-        `and the timeline one spanning ${timeline.spanTicks}, so they were built from different ` +
-        "files. Reading through the wrong one reports another recording's gaps as this one's, " +
-        'which is data missing rather than data wrong. Next: pass the index this recording was ' +
-        'scanned with — buildRecordIndex(recording) returns it.',
+      `resolveTimeWindow(): the index describes a recording spanning ${lastSegment.endTicks} ` +
+        `ticks and the timeline one spanning ${timeline.spanTicks}, so they were built from ` +
+        "different files. Reading through the wrong one reports another recording's gaps as " +
+        "this one's, which is data missing rather than data wrong. Next: pass the index this " +
+        'recording was scanned with — buildRecordIndex(recording) returns it.',
     );
   }
   const recordCount = timeline.recordCount;
