@@ -549,8 +549,8 @@ export async function httpSource(
   requireBooleanOption(
     options?.allowFullDownload,
     'allowFullDownload',
-    'a server that ignores Range was refused with HTTP_RANGE_IGNORED, which is the permission this ' +
-      'option grants',
+    'a server that ignores Range was refused with HTTP_RANGE_IGNORED, which is the permission ' +
+      'this option grants',
   );
   /*
    * The HEADERS, before they are spread into one.
