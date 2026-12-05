@@ -100,12 +100,12 @@ export function fileHandleSource(handle: FileHandleLike, byteLength: number): Cl
    * The caller-supplied size is checked, and `fileSource` already checks the one it reads off the
    * handle — the guard was on the path that cannot go wrong and absent from the path that can.
    *
-   * A `NaN` or an absent `byteLength` disabled the range guard rather than failing: `assertReadRange`
-   * compares against it, every comparison against `NaN` is false, and `options.ts` names exactly
-   * this shape ("a guard written as `if (value < 1)` simply does not fire"). The source then
-   * advertised `byteLength: NaN` to everything downstream, and the failure surfaced in
-   * `parseHeader` — which does guard it — blaming a caller who passed it the right arguments
-   * (fixed in 0.6.85).
+   * A `NaN` or an absent `byteLength` disabled the range guard rather than failing:
+   * `assertReadRange` compares against it, every comparison against `NaN` is false, and
+   * `options.ts` names exactly this shape ("a guard written as `if (value < 1)` simply does not
+   * fire"). The source then advertised `byteLength: NaN` to everything downstream, and the failure
+   * surfaced in `parseHeader` — which does guard it — blaming a caller who passed it the right
+   * arguments (fixed in 0.6.85).
    */
   /*
    * And the handle, which 0.6.85 did not check. `fileHandleSource(path, size)` — the two arguments
