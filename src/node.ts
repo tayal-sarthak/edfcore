@@ -118,8 +118,8 @@ export function fileHandleSource(handle: FileHandleLike, byteLength: number): Cl
   const given = handle as { read?: unknown; close?: unknown } | null | undefined;
   if (typeof given?.read !== 'function' || typeof given.close !== 'function') {
     throw new EdfSourceError(
-      `fileHandleSource() needs an open file handle — an object with a read() and a close() — and ` +
-        `received ${describeValue(handle)}. Next: pass what fs.open(path, 'r') from ` +
+      `fileHandleSource() needs an open file handle — an object with a read() and a close() — ` +
+        `and received ${describeValue(handle)}. Next: pass what fs.open(path, 'r') from ` +
         '"node:fs/promises" resolved to, or use fileSource(path), which opens one for you.',
       { offset: 0, requestedLength: 0 },
     );
