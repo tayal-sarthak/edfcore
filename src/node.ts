@@ -346,8 +346,8 @@ export async function fileSource(path: string): Promise<ClosableByteSource> {
     if (!Number.isSafeInteger(byteLength) || byteLength < 0) {
       throw new EdfSourceError(
         `fileSource(): the operating system reported a size of ${byteLength} bytes for ` +
-          `${JSON.stringify(path)}, which is not a byte count edfcore can address. Next: this is a ` +
-          'regular file, so the size is the surprise — check the filesystem.',
+          `${JSON.stringify(path)}, which is not a byte count edfcore can address. Next: this is ` +
+          'a regular file, so the size is the surprise — check the filesystem.',
         { offset: 0, requestedLength: 0 },
       );
     }
