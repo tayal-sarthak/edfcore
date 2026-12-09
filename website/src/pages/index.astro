@@ -19,8 +19,8 @@ import TraceStrip from '../components/TraceStrip.astro';
 import CodeBlock from '../components/CodeBlock.astro';
 
 const description =
-  'A typed, dependency-free TypeScript reader for EDF, EDF+, BDF and BDF+ biosignal files. ' +
-  'Real random access, exact event times, and errors that name the byte.';
+  'A TypeScript library for reading EDF, EDF+, BDF and BDF+ biosignal files in browsers and ' +
+  'Node, with no runtime dependencies. It reads only the records a request needs.';
 
 /*
  * SoftwareSourceCode, deliberately not SoftwareApplication. Google's software-app rich result
@@ -123,8 +123,8 @@ const gaps = [
     <div class="page">
       <h1 class="reveal">Read EDF files<br />in JavaScript.</h1>
       <p class="lede reveal">
-        Read EEG and biosignal files directly in JavaScript and TypeScript. Supports EDF, EDF+,
-        BDF and BDF+, in the browser and in Node.
+        edfcore opens EDF, EDF+, BDF and BDF+ recordings (EEG, sleep studies, ECG, EMG) in the
+        browser and in Node, with TypeScript types for everything it returns.
       </p>
 
       <div class="actions reveal">
@@ -135,7 +135,7 @@ const gaps = [
         <a class="btn" href="/demo">Open the inspector</a>
       </div>
 
-      <p class="note reveal">Zero dependencies. TypeScript types included. MIT licensed.</p>
+      <p class="note reveal">No runtime dependencies. MIT licensed.</p>
     </div>
   </section>
 
