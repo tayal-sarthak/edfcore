@@ -144,11 +144,12 @@ const gaps = [
   <section class="band">
     <div class="page split">
       <div>
-        <h2>Ten seconds out of twelve hours reads ten seconds of bytes.</h2>
+        <h2>Read part of a long recording without loading all of it</h2>
         <p class="measure">
-          An EDF file stores every channel interleaved inside fixed-size data records, so a
-          time window maps to a contiguous run of records. edfcore reads exactly that run.
-          Opening a file reads the header and nothing else. It doesn't scan.
+          EDF stores its channels interleaved in fixed-size data records, so any time window
+          corresponds to a contiguous run of records. edfcore reads only that run: ten seconds
+          from a twelve-hour sleep study costs about ten seconds of data. Opening a file reads
+          just the header.
         </p>
       </div>
       <CodeBlock code={readExample} lang="ts" caption="Reading a window in the browser" />
@@ -157,9 +158,9 @@ const gaps = [
 
   <section class="band band-inset">
     <div class="page">
-      <h2>Python has the tooling for EDF. JavaScript didn't.</h2>
+      <h2>EDF support on npm before edfcore</h2>
       <p class="measure lede-2">
-        This is every EDF package on npm, surveyed in mid-2026:
+        Python has mature EDF readers. In mid-2026, the packages on npm offered the following:
       </p>
 
       <div class="scroll-x">
@@ -181,12 +182,12 @@ const gaps = [
       </div>
 
       <p class="measure aside">
-        Those rows describe the packages as published to npm. The strongest prior art is <a
+        Those rows describe the packages as published to npm. The most complete of them is <a
           href="https://github.com/epicurrents/edf-reader"
           rel="noopener">@epicurrents/edf-reader</a
-        >, whose repository does random access and BDF and whose published artifact predates a good
-        deal of that work; it is worth using if you want a whole viewer framework.
-        <a href="/docs/comparison">See the full comparison</a>, which says which claims that
+        >. Its repository supports random access and BDF, although the version on npm predates
+        much of that work, and it is a good choice if you want a full viewer framework. <a
+          href="/docs/comparison">See the full comparison</a>, which says which claims that
         survey verified and which it did not.
       </p>
     </div>
