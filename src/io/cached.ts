@@ -182,9 +182,10 @@ export function cachedSource(source: ByteSource, options?: CacheOptions): ByteSo
   );
   if (requestedBlockBytes < 1) {
     throw new RangeError(
-      `options.blockBytes must be at least 1 byte, but was ${describeValue(options?.blockBytes)}. ` +
-        'It used to be clamped to a single byte, which makes this wrapper issue one read per byte ' +
-        '— more requests than not caching at all. Next: pass the block size in bytes, or omit it ' +
+      'options.blockBytes must be at least 1 byte, but was ' +
+        `${describeValue(options?.blockBytes)}. It used to be clamped to a single byte, which ` +
+        'makes this wrapper issue one read per byte — more requests than not caching at all. ' +
+        'Next: pass the block size in bytes, or omit it ' +
         `for the ${DEFAULT_BLOCK_BYTES}-byte default.`,
     );
   }
