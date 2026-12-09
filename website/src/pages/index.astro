@@ -86,9 +86,9 @@ for (const problem of recording.header.diagnostics) {
 // DEGENERATE_DIGITAL_RANGE 3432 signal 7 "EMG Chin" declares digitalMinimum ==
 //   digitalMaximum == 0, so physical scale is undefined (division by zero) …`;
 
-const gapExample = `// A discontinuous recording is a list of runs, never one continuous block.
-// Reading across a gap needs an index that has seen every onset; the one openEdf
-// returns has seen two, and says so rather than guessing.
+const gapExample = `// A discontinuous recording comes back as one chunk per contiguous run.
+// The index openEdf returns has probed only two record onsets, so reading
+// across a gap needs the full index first.
 const index = await buildRecordIndex(recording);
 const chunks = await readWindow({ ...recording, index }, {
   signalIndices: [0],
@@ -196,17 +196,17 @@ const gaps = [
   <section class="band">
     <div class="page split split-reverse">
       <div>
-        <h2>A bad file either throws or reports itself.</h2>
+        <h2>What happens when a file is malformed</h2>
         <p class="measure">
-          One rule decides which. If edfcore can't continue without inventing something, it
-          throws. If it can continue on what the file says, it records a diagnostic on the
-          result. There's no third option, and nothing is written to the console.
+          If edfcore would have to invent a value to continue, it throws a typed error. If it
+          can continue using what the file declares, it records a diagnostic on the result,
+          with the byte offset of the field involved. It does not write to the console.
         </p>
         <p class="measure">
-          A header that declares <code>digitalMinimum === digitalMaximum</code> defines no
-          scale: the gain is a division by zero. edfcore sets <code>signal.scale</code> to
-          <code>undefined</code>, so reading the gain without checking is a compile error and
-          <code>toPhysical</code> throws at runtime. EDFlib substitutes a
+          For example, a header that declares <code>digitalMinimum === digitalMaximum</code> has
+          no usable scale, because the gain would be a division by zero. edfcore leaves the scale
+          field, <code>signal.scale</code>, as <code>undefined</code>, so TypeScript makes you
+          check it before use, and <code>toPhysical</code> throws at runtime. EDFlib substitutes a
           gain of 1 here and returns ADC counts labelled as microvolts.
         </p>
       </div>
@@ -221,15 +221,15 @@ const gaps = [
   <section class="band band-inset">
     <div class="page split">
       <div>
-        <h2>Discontinuous recordings.</h2>
+        <h2>Recordings with gaps</h2>
         <p class="measure">
-          Sleep and long-term-monitoring studies are routinely discontinuous. Most readers
-          either reject those files or decode them as though the gaps weren't there, producing
-          a timeline that's wrong by hours.
+          Sleep studies and long-term monitoring often produce discontinuous (EDF+D) files. Most
+          readers either reject them or decode them as if the gaps were not there, which can
+          put later samples hours away from their true time.
         </p>
         <p class="measure">
-          <code>readWindow</code> always returns an array of chunks, one per contiguous run,
-          including for continuous files. A window inside a gap returns an empty array.
+          <code>readWindow</code> returns an array of chunks, one per contiguous run, even for
+          continuous files. A window that falls inside a gap returns an empty array.
         </p>
       </div>
       <CodeBlock code={gapExample} lang="ts" caption="Reading a discontinuous file" />
@@ -238,10 +238,11 @@ const gaps = [
 
   <section class="band closing">
     <div class="page">
-      <h2>Try it on your own file.</h2>
+      <h2>Try it on your own file</h2>
       <p class="measure">
-        The inspector runs in your browser. Nothing is uploaded, because there's no server to
-        upload to. That's the same reason edfcore suits clinical and research data.
+        The inspector runs in your browser and the file stays on your machine. An application
+        built on edfcore can keep data local in the same way, which matters for clinical and
+        research recordings.
       </p>
       <div class="actions">
         <a class="btn btn-primary" href="/demo">Open the inspector</a>
