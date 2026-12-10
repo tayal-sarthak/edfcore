@@ -9,13 +9,13 @@ lead: All of these live in one file, src/types.ts, and none of them emits runtim
 ## Conventions
 
 **A field that may be absent is `T | undefined`, and the key is always there.** Optional (`?`) is
-reserved for options *you* pass in. Reading a result never requires knowing whether a key exists. On
+reserved for options you pass in. Reading a result never requires knowing whether a key exists. On
 a file with no readable date, `header.startTime.resolvedDate` is `undefined` rather than missing.
 
 **Anything checkable against the file is exposed twice**, as the parsed value and as the raw bytes
 it came from. `signal.digitalMinimum` is `-2048`; `signal.raw.digitalMinimum` is `'-2048   '`, with
-the padding intact. A header field that disagrees with what edfcore made of it is what you need to
-see when a file misbehaves, so both stay on the object.
+the padding intact. When a file misbehaves, you need to see where a header field and edfcore's
+reading of it disagree, so both stay on the object.
 
 ## The header model
 
@@ -68,7 +68,7 @@ try {
 
 `signals` holds every channel, so `signals.length` is the file's declared signal count and
 `signals[i].index === i`. Pass `dataSignalIndices` when you want samples: an annotations channel
-holds TAL text, and decoding it as samples produces numbers that look exactly like a signal.
+holds TAL text, and decoding it as samples produces numbers that look like a signal.
 
 ### Declared and computed values
 
@@ -83,7 +83,7 @@ header.declaredRecordCount;       // 6 — verbatim, may be -1
 header.recordCountSource;         // 'headerField'
 ```
 
-The header byte count is derived, and the writer also had to write it down. A mismatch means the
+The header byte count can be derived, and the writer also stores it. A mismatch means the
 writer's arithmetic and edfcore's disagree, and every signal offset in the file depends on that
 arithmetic. edfcore takes the computed value, records `HEADER_SIZE_MISMATCH`, and leaves the
 declared value on the header so you can see which writer produced it.
@@ -100,10 +100,10 @@ same substitution happens for a truncated file, with `TRUNCATED_FILE` instead.
 type EdfVariant = 'EDF' | 'EDF+C' | 'EDF+D' | 'BDF' | 'BDF+C' | 'BDF+D';
 ```
 
-The family (EDF or BDF, and therefore 2 or 3 bytes per sample) comes from the 8-byte version block
-at offset 0 and from nothing else. EDF+ keeps that block as `'0       '` so legacy readers still
-open the file, so the `+C`/`+D` part comes from the reserved field at offset 192 instead. BDF's
-version block is not ASCII at all: byte 0 is `0xFF`, followed by `'BIOSEMI'`.
+The family (EDF or BDF, and therefore 2 or 3 bytes per sample) comes only from the 8-byte version
+block at offset 0. EDF+ keeps that block as `'0       '` so legacy readers still open the file,
+which is why the `+C`/`+D` part comes from the reserved field at offset 192. BDF's version block is
+not ASCII: byte 0 is `0xFF`, followed by `'BIOSEMI'`.
 
 ### EdfSignal
 
@@ -134,7 +134,7 @@ signal.raw.digitalMinimum; // '-2048   '
 | `physicalMaximum` | `number` | as declared; **may be below the minimum** |
 | `digitalMinimum` | `number` | as declared |
 | `digitalMaximum` | `number` | as declared |
-| `samplesPerRecord` | `number` | authoritative — sample indexing uses this, never a rate |
+| `samplesPerRecord` | `number` | authoritative; sample indexing uses this, never a rate |
 | `sampleRateHz` | `number \| undefined` | `samplesPerRecord / recordDurationSeconds`; `undefined` exactly when that duration is `0` |
 | `sampleCount` | `number` | `samplesPerRecord * header.recordCount` |
 | `scale` | `EdfScale \| undefined` | `undefined` when the header does not define a usable gain |
@@ -142,21 +142,21 @@ signal.raw.digitalMinimum; // '-2048   '
 | `recordByteLength` | `number` | `samplesPerRecord * header.bytesPerSample` |
 | `raw` | `EdfRawSignalFields` | the ten per-signal fields as written |
 
-Three of these repay a second look.
+Three of these need more explanation.
 
 `physicalMaximum` below `physicalMinimum` is legal: it encodes a negative amplifier gain, and the
 EDF FAQ sanctions it. edfcore never swaps the two, because swapping them inverts the signal's
-polarity. You get `INVERTED_PHYSICAL_RANGE` at `info` severity and a scale that maps the file's
-intent.
+polarity. You get `INVERTED_PHYSICAL_RANGE` at `info` severity and a scale that applies the gain
+as declared.
 
 `sampleRateHz` is derived and `samplesPerRecord` is not. A record duration of `0` is legal in EDF+,
 which makes a sample rate meaningless (hence `undefined` rather than `Infinity`).
 `samplesPerRecord` is always there, and every offset in the file is computed from it. Index by
 `samplesPerRecord`.
 
-`unit` exists so you can compare units without deciding what the file meant. `'µV'`, `'μV'` and
-`'uV'` all normalise to `'uV'`. Nothing else is touched, case is meaningful (`mV` is not `MV`), and
-edfcore does not convert to SI volts. To print what the file said, print `physicalDimension`.
+`unit` lets you compare units without interpreting them. `'µV'`, `'μV'` and `'uV'` all normalise
+to `'uV'`. Nothing else changes: case is significant (`mV` is not `MV`), and edfcore does not
+convert to SI volts. To print what the file said, print `physicalDimension`.
 
 An annotations signal carries the same fields, but they describe a text region rather than a
 channel. `scale` is `undefined`, `unit` is `''`, and `recordByteLength` is the size of the TAL
@@ -171,14 +171,14 @@ interface EdfScale {
 }
 ```
 
-The conversion is `physical = bitValue * (offset + digital)`. That's EDFlib's exact expression,
-kept verbatim rather than rewritten into the numerically better form. It targets float64 bit-parity
-with pyEDFlib, so the same file gives the same doubles in both libraries.
+The conversion is `physical = bitValue * (offset + digital)`. That is the expression EDFlib uses,
+kept as written rather than rearranged into the numerically better form. The goal is float64
+bit-parity with pyEDFlib: the same file gives the same doubles in both libraries.
 
 `scale` is `undefined` when the declared ranges do not define a usable gain: a degenerate or
 inverted digital range, a degenerate physical range, or a log-transformed channel. `decodeDigital`
 keeps working on such a signal, and `toPhysical` throws `EdfScalingError`. See
-[physical values](/docs/physical-values) for the whole story.
+[physical values](/docs/physical-values) for details.
 
 ### EdfStartTime, EdfCalendarDate, EdfClockTime
 
@@ -210,9 +210,9 @@ formatStartTimeNaive(startTime);  // '2002-03-02T22:30:00.000'
 | `clockSource` | `'headerField' \| 'none'` | `'none'` when the starttime field was refused, so `clock` is a substituted midnight |
 | `secondsSinceMidnight` | `number` | `clock` as a single number |
 
-`recordingIdDate` wins when both are readable, because it is the only unambiguous four-digit year
-and the only way past 2084. The two-digit header field resolves `85`–`99` to 1985–1999 and `00`–`84`
-to 2000–2084, which is why nearly every EDF file carries `DATE_CLIPPED_TO_1985_2084`. If the two
+`recordingIdDate` is used when both are readable, because it is the only unambiguous four-digit
+year and the only way past 2084. The two-digit header field resolves `85`–`99` to 1985–1999 and
+`00`–`84` to 2000–2084, so nearly every EDF file carries `DATE_CLIPPED_TO_1985_2084`. If the two
 fields name different days you get `DATE_FIELDS_DISAGREE`. Both values stay on the object, and
 `dateSource` says which one was used.
 
@@ -230,8 +230,8 @@ interface EdfClockTime {
 }
 ```
 
-The `month` is 1-based. It's the single most likely thing to go wrong when you hand these numbers
-to a `Date` constructor, which is 0-based.
+The `month` is 1-based, and a `Date` constructor takes a 0-based month. That difference is the most
+likely thing to go wrong when you convert these fields to a `Date`.
 
 ### EdfPatientId and EdfRecordingId
 
@@ -258,15 +258,15 @@ parses the grammar, reports whether it fitted, and keeps the raw text either way
 | `equipmentCode` | `string \| undefined` | what recorded it |
 | `extraSubfields` | `readonly string[]` | anything past the fifth |
 
-A subfield that the grammar could not place is `undefined` rather than guessed.
+A subfield the grammar could not place is `undefined`; edfcore does not guess it.
 `conformant: false` means the text is not in the EDF+ shape, which is normal for plain EDF. The
-conformance checks in [`edfcore/validate`](/docs/api-validate) skip these two fields entirely for
-non-`+` files.
+conformance checks in [`edfcore/validate`](/docs/api-validate) skip these two fields for non-`+`
+files.
 
 ### The raw field interfaces
 
-Every property of both is a `string`, holding the field exactly as written before trimming or
-interpretation. A diagnostic (or you) can then quote the bytes rather than a reconstruction of them.
+Every property of both is a `string` holding the field as written, before trimming or
+interpretation, so a diagnostic (or you) can quote the bytes rather than a reconstruction of them.
 
 `EdfRawHeaderFields` covers the ten fixed-header fields, at these offsets:
 
@@ -298,18 +298,17 @@ interpretation. A diagnostic (or you) can then quote the bytes rather than a rec
 | `samplesPerRecord` | 8 |
 | `reserved` | 32 |
 
-Those widths sum to 256, which is why each signal adds exactly one 256-byte block. The layout is
-**field-major**: all `ns` labels, then all `ns` transducer types, and so on. Reading it as a struct
-per signal produces plausible output for a one-signal file, which is how that bug survives a first
-test.
+Those widths sum to 256, so each signal adds one 256-byte block. The layout is **field-major**:
+all `ns` labels, then all `ns` transducer types, and so on. Reading it as a struct per signal
+produces plausible output for a one-signal file, so a parser with that bug can pass its first test.
 
 ## The time axis
 
-`t = 0` is the **start of record 0**, not the header start time. Record 0's own timekeeping onset
-is `timeline.startOffsetTicks`, the bridge back to the header clock. Every other second edfcore
+`t = 0` is the start of record 0, not the header start time. Record 0's own timekeeping onset is
+`timeline.startOffsetTicks`, which links back to the header clock. Every other second edfcore
 reports (segment, gap, chunk, window bound) is elapsed recording time. This is the
-EDFlib/pyEDFlib/MNE convention. Under it, sample `n` of a signal sits at exactly
-`n * recordDuration / samplesPerRecord` with no sub-second constant to remember.
+EDFlib/pyEDFlib/MNE convention, and under it sample `n` of a signal sits at
+`n * recordDuration / samplesPerRecord`, with no sub-second constant to add.
 
 ### RecordRange
 
@@ -320,8 +319,8 @@ interface RecordRange {
 }
 ```
 
-Start plus count, never start plus end, so there's no inclusive/exclusive question to get wrong.
-It's the argument type for `readRecords` and `readAnnotations`, and it comes back on
+A start and a count, not a start and an end, so there is no inclusive or exclusive end to get
+wrong. It is the argument type for `readRecords` and `readAnnotations`, and it comes back on
 `chunk.records` and `segment.records`.
 
 ### EdfTimeline
@@ -341,16 +340,15 @@ It's the argument type for `readRecords` and `readAnnotations`, and it comes bac
 | `coveredTicks` | `bigint` | the same, exact |
 | `diagnostics` | `readonly EdfDiagnostic[]` | including whatever decoding the probed records turned up |
 
-The span and the coverage are computed independently rather than derived from each other. Their
-being equal is the statement "this file is contiguous as far as two reads can tell" — ask it of
-`spanTicks` and `coveredTicks`, which is what edfcore's own checks compare. On the
-discontinuous file used throughout this page (six one-second records with a ten-second gap in the
-middle) they are `16` and `6`.
+The span and the coverage are computed independently. When they are equal, the file is contiguous
+as far as two reads can tell. Compare `spanTicks` and `coveredTicks` for this, as edfcore's own
+checks do. On the discontinuous file used throughout this page (six one-second records with a
+ten-second gap in the middle) they are `16` and `6`.
 
 > **Note**
 > Two probes detect any *net* drift of the timeline, but they are not a proof of contiguity: a gap
 > that a later overlap cancels exactly leaves both ends where a contiguous file puts them.
-> `buildRecordIndex` reads every onset and does see it.
+> `buildRecordIndex` reads every onset and detects it.
 
 ### EdfRecordIndex
 
@@ -376,22 +374,22 @@ await index.locate(13);     // { recordIndex: 3, recordStartSeconds: 13, offsetI
 | `recordCount` | `number` | records the index covers |
 | `segments` | `readonly EdfSegment[] \| undefined` | present only when `coverage === 'complete'` |
 | `gaps` | `readonly EdfGap[] \| undefined` | likewise |
-| `onsetTicks` | `(recordIndex: number, options?: ReadOptions) => Promise<bigint>` | one read of that whole data record (`header.recordByteLength` bytes), memoised — the unit of I/O is the record, never the channel |
+| `onsetTicks` | `(recordIndex: number, options?: ReadOptions) => Promise<bigint>` | one read of that whole data record (`header.recordByteLength` bytes), memoised; the unit of I/O is the record, never the channel |
 | `locate` | `(seconds: number, options?: ReadOptions) => Promise<EdfLocation \| undefined>` | binary search, O(log recordCount) probes |
 
-`segments` and `gaps` are `undefined` on a probed index (the one `openEdf` hands you), which isn't
-a claim that the file has no gaps. Nobody has read the onsets in between.
+`segments` and `gaps` are `undefined` on a probed index (the one `openEdf` returns) because the
+onsets in between have not been read. `undefined` does not mean the file has no gaps.
 
-`locate` returns `undefined` for a second that falls inside a gap or outside the recording, which
-is a different thing from an error. It verifies monotonicity at every pair its search touches, and
-a violation throws `EdfFormatError` with `TIMELINE_NOT_MONOTONIC` rather than returning a plausible
-record. `onsetTicks` throws `EdfRangeError` for a record index that does not exist.
+`locate` returns `undefined`, not an error, for a second that falls inside a gap or outside the
+recording. It verifies monotonicity at every pair its search touches, and a violation throws
+`EdfFormatError` with `TIMELINE_NOT_MONOTONIC` instead of returning a plausible record.
+`onsetTicks` throws `EdfRangeError` for a record index that does not exist.
 
 ### EdfSegment, EdfGap, EdfLocation
 
 A segment is a maximal run of records whose onsets are spaced by exactly one record duration, in
-exact ticks. The comparison is exact rather than "within an epsilon": a float tolerance is how a
-one-sample overlap becomes invisible.
+exact ticks. The comparison uses no epsilon, because a float tolerance would hide a one-sample
+overlap.
 
 | `EdfSegment` | type | meaning |
 |---|---|---|
@@ -415,9 +413,9 @@ one-sample overlap becomes invisible.
 | `durationSeconds` | `number` | `endSeconds - startSeconds` |
 | `durationTicks` | `bigint` | the same, exact |
 
-Every second on these two is a float64 conversion of the tick beside it. Compare and sum the
-**ticks**: `segmentAt` and `gapAt` decide their boundaries on `startTicks`/`endTicks`, so a caller
-who wants to agree with them must too, and totalling the time a recording lost is a sum over
+Each seconds field on these two is a float64 conversion of the tick field beside it. Compare and
+sum the ticks: `segmentAt` and `gapAt` decide their boundaries on `startTicks`/`endTicks`, so code
+that needs to agree with them must do the same, and the time a recording lost is a sum over
 `durationTicks`.
 
 There is exactly one gap per adjacent pair of segments, so `gaps.length === segments.length - 1`
@@ -433,16 +431,16 @@ spaced. A negative one means two records overlap in time, which `validateRecordi
 | `offsetInRecordSeconds` | `number` | how far into the record the requested second falls |
 | `offsetInRecordTicks` | `bigint` | the same, exact |
 
-The paragraph above applies here too: `locate` is the call that hands you a position to read from,
-and the two `*Ticks` are what to carry into `readWindow` or a comparison. The seconds beside them
-are float64 conversions.
+The advice on ticks applies here too. `locate` gives you a position to read from, and the two
+`*Ticks` fields are what to pass on to `readWindow` or use in a comparison. The seconds fields
+beside them are float64 conversions.
 
 ## Samples and annotations
 
 ### EdfChunk and EdfChunkSignal
 
-A chunk is what a read returns. It's always **record-aligned**, so it's usually wider than the
-window you asked for. `trimToWindow` narrows one signal exactly.
+A chunk is what a read returns. It is always record-aligned, so it is usually wider than the
+window you asked for; `trimToWindow` narrows one signal to the exact window.
 
 ```ts
 import { readRecords } from 'edfcore';
@@ -480,16 +478,16 @@ first.firstSampleIndex;// 300 — index on this signal's own sample grid
 `durationSeconds` is a span, not a coverage. The two are equal for one contiguous run, which is
 what `readWindow` produces, and they differ when you name records across a gap yourself.
 
-`startTicks` is what `trimToWindow` measures a window from, and it is not always a whole number of
-ticks' worth of information: after a trim a signal starts at
+`startTicks` is what `trimToWindow` measures a window from, and the instant it stands for is not
+always a whole number of ticks: after a trim a signal starts at
 `chunkStart + firstIndex * recordDuration / samplesPerRecord`, and that division rarely lands on a
-tick — 3 s records of 256 samples put one every 117187.5. `startTicks` is then the tick the sample
-is already running in, floored, and `startSeconds` keeps the remainder. Compare in ticks.
+whole tick (3 s records of 256 samples put a sample every 117187.5 ticks). `startTicks` is then
+floored to the tick the sample starts in, and `startSeconds` keeps the remainder. Compare in ticks.
 
-`byteLength` is on the object so overread is visible. `precededByGap` is `undefined` on a probed
-index for the same reason `index.segments` is: nobody has read the onsets in between. `diagnostics`
-costs nothing. The annotation regions of a record live in the same bytes as its samples, so a
-defect there is found while decoding the data you already asked for.
+`byteLength` is there so you can see the overread. `precededByGap` is `undefined` on a probed
+index for the same reason `index.segments` is: the onsets in between have not been read.
+`diagnostics` costs no extra reads, because the annotation regions of a record are in the same bytes
+as its samples and a defect there is found while decoding the data you asked for.
 
 | `EdfChunkSignal` | type | meaning |
 |---|---|---|
@@ -498,16 +496,16 @@ defect there is found while decoding the data you already asked for.
 | `digital` | `Int32Array` | the samples, sign-extended, unscaled and unclamped |
 | `firstSampleIndex` | `number` | `records.start * signal.samplesPerRecord`, on this signal's own grid |
 | `startSeconds` | `number` | the chunk's start; per-signal because `samplesPerRecord` differs between signals |
-| `startTicks` | `bigint` | the same instant, exact — floored to the tick the sample starts in |
+| `startTicks` | `bigint` | the same instant, exact; floored to the tick the sample starts in |
 | `outOfDigitalRangeCount` | `number` | samples outside the **declared** digital range |
 
 `digital` is an `Int32Array` for both EDF and BDF, because a 24-bit sample doesn't fit an
 `Int16Array` and a `Float64Array` quadruples the memory to hold integers. Pass it to `toPhysical`
 when you want units.
 
-`outOfDigitalRangeCount` above zero means the declared range is wrong, not that the samples are.
-edfcore never clamps. The count is produced by the same pass that decodes the samples, so it costs
-nothing.
+An `outOfDigitalRangeCount` above zero means the declared range is wrong, not the samples, and
+edfcore never clamps. The same pass that decodes the samples produces the count, so it adds no
+cost.
 
 ### EdfAnnotation and EdfAnnotationsResult
 
@@ -530,9 +528,9 @@ result.recordOnsetTicks;  // BigInt64Array [0n, 10000000n, 20000000n, 130000000n
 ```
 
 The two tick fields are equal above because this file declares no sub-second start offset, which
-is most files. They differ by exactly that offset on the ones that do — so an example is the worst
-place to learn which to use. Against a window, a chunk or a segment it is always
-`onsetTicksFromFirstRecord`; `onsetTicks` is for comparing one annotation with another.
+is most files. On files that do, they differ by that offset, so don't learn which to use from this
+example. Against a window, a chunk or a segment, use `onsetTicksFromFirstRecord`; `onsetTicks` is
+for comparing one annotation with another.
 
 | `EdfAnnotation` | type | meaning |
 |---|---|---|
@@ -551,17 +549,16 @@ place to learn which to use. Against a window, a chunk or a segment it is always
 | `byteOffsetInRecord` | `number` | where inside that record, for a hexdump |
 | `textEncoding` | `'utf-8' \| 'latin-1-fallback'` | `'latin-1-fallback'` when the bytes were not valid UTF-8 |
 
-Both onset conventions ship as separately named fields rather than as an option, so a downstream
-comparison never depends on how the call was configured. Compare event times with the **tick**
-fields and never with the seconds — float equality on event times is how ERP alignment breaks
-without anyone noticing.
+Both onset conventions are separate fields rather than an option, so a downstream comparison does
+not depend on how the call was configured. Compare event times with the tick fields, not the
+seconds: float equality on event times breaks ERP alignment without raising any error.
 
 Which tick field depends on what you are comparing against. `onsetTicks` compares one annotation
 with another, on the axis the file wrote. `onsetTicksFromFirstRecord` is the one to compare against
 a window or a chunk: `resolveTimeWindow`, `readWindow` and `readEnvelope` all put `t = 0` at the
 start of record 0. The two differ by the sub-second offset a file may declare in record 0's
-timekeeping TAL, so they are equal on most files and up to a second apart on the ones careful
-enough to state it.
+timekeeping TAL, so they are equal on most files and up to a second apart on files that declare
+one.
 
 | `EdfAnnotationsResult` | type | meaning |
 |---|---|---|
@@ -572,8 +569,8 @@ enough to state it.
 `annotations` is stably sorted by `(onsetTicks, signalIndex, byteOffsetInRecord)`, so two files
 that carry the same events in the same records give you the same order.
 
-`recordOnsetTicks` always has one entry for every record in the decoded range, never a hole and
-never a sentinel. A record whose timekeeping TAL is missing gets the derived onset
+`recordOnsetTicks` has one entry for every record in the decoded range, with no holes and no
+sentinels. A record whose timekeeping TAL is missing gets the derived onset
 `start + recordIndex * duration`. `TIMEKEEPING_TAL_MISSING` carries that record's index, so the
 derivation stays visible. Every timeline in edfcore is built from this array.
 
@@ -590,8 +587,8 @@ interface EdfRecording {
 }
 ```
 
-A plain struct with no methods and no hidden state, which is what makes upgrading the index a
-spread rather than an API:
+`EdfRecording` is a plain struct with no methods or hidden state, so you upgrade the index with an
+object spread:
 
 ```ts
 import { buildRecordIndex, readWindow } from 'edfcore';
@@ -603,7 +600,7 @@ const chunks = await readWindow(
 );
 ```
 
-It doesn't own the source. Closing is yours: `await recording.source.close?.()`.
+It does not own the source; close it yourself with `await recording.source.close?.()`.
 
 ### EdfDiagnostic
 
@@ -629,8 +626,8 @@ and an I/O adapter is free to reuse its buffer. The full code table and the erro
 
 ### EdfInspection
 
-Header-only triage. `inspectEdf` reads at most 128 KiB and never throws about content, so a file
-that isn't an EDF at all comes back as a value rather than an exception.
+`inspectEdf` does header-only triage. It reads at most 128 KiB and never throws about content, so a
+file that isn't an EDF at all comes back as a value rather than an exception.
 
 ```ts
 import { inspectEdf } from 'edfcore';
@@ -659,8 +656,8 @@ physical units are unavailable for that channel. Warnings leave `ok` true. See
 
 ## The rest of types.ts
 
-The remaining exports are options and selections rather than results. They describe what you hand
-edfcore, not what it hands back.
+The remaining exports are options and selections. They describe what you pass to edfcore, not what
+it returns.
 
 | type | what it is |
 |---|---|
@@ -681,7 +678,7 @@ edfcore, not what it hands back.
 
 `signalIndices` is required on `RecordSelection` and `WindowSelection`, and so on the two that
 extend the second, with no "all signals" default: a 256-channel file must never be read wholesale
-because an argument was omitted. `TriggerSelection` is the exception and names no channel at all —
+because an argument was omitted. `TriggerSelection` is the exception and names no channel:
 `readTriggers` finds the BioSemi Status signal itself, and decoding any other channel as a trigger
 word would turn ordinary samples into plausible events.
 
