@@ -3,7 +3,7 @@ title: edfcore/validate
 description: Reference for the validate entry point, covering validateHeader, validateRecording, ValidateOptions, ValidationReport and ObservedSignalStats field by field.
 section: Reference
 order: 6
-lead: A separate entry point holding the conformance checks that do not affect a single byte offset. Nothing here changes how a byte is interpreted, and a program that never imports it reads exactly the same samples.
+lead: A separate entry point for the conformance checks that do not affect any byte offset. Nothing here changes how a byte is interpreted, and a program that never imports it reads the same samples.
 ---
 
 ## The surface
@@ -19,18 +19,19 @@ function validateRecording(
 ): Promise<ValidationReport>;
 ```
 
-Three functions and three types — `formatValidationReport` renders a report as text, and is
-covered under [API: helpers](/docs/api-helpers). The three types are declared in the same file as every other public
-shape and re-exported here. You can name a `ValidationReport` without reaching into the universal
-entry point for it.
+The entry point exports three functions and three types. `formatValidationReport` renders a report
+as text and is covered under [API: helpers](/docs/api-helpers). The three types are declared in the
+same file as every other public shape and re-exported here, so you can name a `ValidationReport`
+without importing it from the universal entry point.
 
 [The validation guide](/docs/validation) covers why the split exists and what an observed digital
-range tells you about a recording. This page is the field-by-field reference.
+range tells you about a recording.
 
 ## validateHeader
 
-Pure, synchronous, and independent of `header.diagnostics`. It performs no I/O, takes a parsed
-header from anywhere (`openEdf`, `readHeader` or `parseHeader`), and returns a frozen array.
+`validateHeader` is pure, synchronous and independent of `header.diagnostics`. It performs no I/O,
+takes a parsed header from anywhere (`openEdf`, `readHeader` or `parseHeader`), and returns a
+frozen array.
 
 ```ts
 import { formatDiagnostics, readHeader } from 'edfcore';
@@ -46,9 +47,9 @@ try {
 }
 ```
 
-It reports in a fixed order. First the record size. Then, for each **data** signal in
+It reports in a fixed order: the record size; then, for each data signal in
 `header.dataSignalIndices` order, the label convention, the prefiltering field and a blank
-transducer type. Then the EDF+ patient and recording identification, then the dates. Annotation
+transducer type; then the EDF+ patient and recording identification; then the dates. Annotation
 signals are skipped throughout, because their header fields describe a text region rather than a
 channel.
 
@@ -67,43 +68,41 @@ channel.
 
 Four of those exist nowhere else in edfcore: `LABEL_CONVENTION_NONCONFORMANT`,
 `PREFILTERING_NONCONFORMANT` and `TRANSDUCER_TYPE_BLANK`, which are the recommendations of EDF+
-additional specification 9, and `DATE_IMPLAUSIBLE`. None of them can ever be fatal.
+additional specification 9, and `DATE_IMPLAUSIBLE`. None of them can be fatal.
 `EdfDiagnosticCode` is an open union so codes can be added here without breaking a `switch` in your
-code. Keep the `default` branch.
+code, as long as you keep the `default` branch.
 
 The other six are also emitted by the parser, so a report stands on its own instead of only making
 sense next to `header.diagnostics`.
 
-A few details are easy to trip over:
+A few details are easy to miss.
 
 The label check wants a type from `EEG`, `ECG`, `EOG`, `ERG`, `EMG`, `MEG`, `MCG`, `EP`, `Temp`,
 `Resp`, `SaO2`, `Light`, `Sound` and `Event`, matched case-sensitively, followed by more text. A
-bare `'EEG'` with no sensor is reported. This is a recommendation: a label outside the list is
-readable, decodable and extremely common. edfcore has no montage vocabulary and never infers a
+bare `'EEG'` with no sensor is reported. This is only a recommendation: a label outside the list
+is readable, decodable and common. edfcore has no montage vocabulary and never infers a
 channel type from a label.
 
-The prefiltering check passes a completely blank field, and passes `'None'`, `'none'`, `'NONE'` and
-`'No filtering'`. Anything else must be entirely made of `HP:`, `LP:`, `N:` and `G:` terms.
+The prefiltering check passes a blank field and `'None'`, `'none'`, `'NONE'` and `'No filtering'`.
+Anything else must consist only of `HP:`, `LP:`, `N:` and `G:` terms.
 
-The identification checks are skipped entirely when `header.variant` has no `+` in it. Those two
-fields are free text in plain EDF and BDF, where a "non-conformance" has nothing to mean.
+The identification checks are skipped when `header.variant` has no `+` in it, because those two
+fields are free text in plain EDF and BDF and have no grammar to conform to.
 
 `DATE_IMPLAUSIBLE` covers two conditions, and in practice you'll only see the second. A start date
-that is not a real day is rejected by the parser before it gets here. The parser rejects both date
-fields outright when they do not name an existing day, which is what `DATE_UNPARSEABLE` reports.
-The birthdate check is the reachable one. Its usual cause is a two-digit header year resolved
-through the 1985–2084 rule for a recording made outside that window.
+that is not a real day never gets here: the parser rejects both date fields outright when they do
+not name an existing day, and reports `DATE_UNPARSEABLE`. The birthdate check is the reachable
+one. Its usual cause is a two-digit header year resolved through the 1985–2084 rule for a recording
+made outside that window.
 
-Since 0.2.40 that is a test rather than a note: `tests/unit/dates-validation.test.ts` pins both
-sides, because the reason it holds is an interaction between two modules — `resolveStartTime`
-leaves `resolvedDate` undefined for an impossible date, so `validateRecording` never sees one. The
-idle branch is kept rather than deleted; if the parser ever starts resolving a best-effort date
-instead of refusing, that is the check which has to be there, and a missing guard is harder to
-notice than an idle one.
+Since 0.2.40, `tests/unit/dates-validation.test.ts` pins both sides of this, because it depends on
+two modules: `resolveStartTime` leaves `resolvedDate` undefined for an impossible date, so
+`validateRecording` never sees one. The unreachable branch stays in place in case the parser ever
+resolves a best-effort date instead of refusing.
 
 ## validateRecording
 
-The full sweep. It reads, and it says how much it read.
+`validateRecording` runs the full sweep. It reads the file and reports how much it read.
 
 ```ts
 import { buildRecordIndex, openEdf } from 'edfcore';
@@ -129,20 +128,19 @@ try {
 
 `report.diagnostics` concatenates five sources in a fixed order: `header.diagnostics`, then
 `validateHeader(header)`, then `timeline.diagnostics`, then whatever the traversal decoded, then the
-structural findings below. Duplicates between them are left in. Deduplicating drops the second of
-two genuinely different occurrences of the same code, which on a per-record code is exactly the
-information you wanted.
+structural findings below. Duplicates are kept, because deduplicating would drop the second of two
+different occurrences of the same code, and for a per-record code that second occurrence is the
+information you want.
 
 Two codes come from the structural check and from nowhere else in this module.
 `DISCONTINUITY_IN_CONTINUOUS_FILE` fires when the reserved field says the file is continuous but
 the onsets fall into more than one segment. `RECORD_ONSET_SPACING_VIOLATION` fires for a gap whose
 duration is negative, meaning two segments overlap in time.
 
-One thing still throws rather than being reported: record onsets that go backwards. That is
-`TIMELINE_NOT_MONOTONIC`, an `EdfFormatError`, and it is fatal everywhere in edfcore. A sweep is
+Record onsets that go backwards still throw instead of being reported. That is
+`TIMELINE_NOT_MONOTONIC`, an `EdfFormatError`, and it is fatal everywhere in edfcore; the sweep is
 where a file that hid the violation from the two opening probes gets caught. I/O failures propagate
-too. `validateRecording` reads, so an `EdfSourceError` or an aborted `options.signal` reaches you
-unchanged.
+too: an `EdfSourceError` or an aborted `options.signal` reaches you unchanged.
 
 ### ValidateOptions
 
@@ -170,21 +168,20 @@ bound is shared with `buildRecordIndex`, so a sweep and an index build have the 
 
 `index` is used only when it covers this file completely: `coverage === 'complete'`, a
 `recordCount` equal to `header.recordCount`, and both `segments` and `gaps` present. A probed index
-(the one `openEdf` gives you) is ignored, and the sweep reads the file itself. Passing one isn't an
-error, and it buys nothing.
+(the one `openEdf` gives you) is ignored and the sweep reads the file itself. Passing one is not an
+error, but it has no effect.
 
-`onProgress` fires once per chunk while the traversal runs, and does not fire at all when the sweep
-reads nothing.
+`onProgress` fires once per chunk while the traversal runs, and does not fire when the sweep reads
+nothing.
 
-`scanSamples` is never implied. It's the only part of validation that touches sample data, and its
-cost is proportional to the size of the recording. On a 13 GiB BDF that is a decision you make
-explicitly.
+`scanSamples` is never implied. It is the only part of validation that touches sample data, and its
+cost is proportional to the size of the recording, so on a 13 GiB BDF you turn it on deliberately.
 
 ### What the sweep reads
 
-Two conditions decide whether it reads at all. It must read if you asked for `scanSamples`. It must
-read if the file carries per-record timestamps and nothing has told it what they are. Otherwise it
-reads nothing, and `recordsScanned` and `bytesRead` come back as `0` to say so.
+The sweep reads the file in two cases: when you ask for `scanSamples`, and when the file carries
+per-record timestamps and no usable index supplies them. Otherwise it reads nothing, and
+`recordsScanned` and `bytesRead` are `0`.
 
 | situation | records scanned |
 |---|---|
@@ -194,7 +191,7 @@ reads nothing, and `recordsScanned` and `bytesRead` come back as `0` to say so.
 | any file, `scanSamples: true` | every record |
 
 A plain EDF has no annotation signal and therefore no timekeeping TALs. Record `r` starts at
-`r * recordDuration` by definition, so there's nothing to verify and the sweep is pure header
+`r * recordDuration` by definition, so there is nothing to verify and the sweep is pure header
 arithmetic.
 
 ### ValidationReport
@@ -217,15 +214,15 @@ interface ValidationReport {
 | `bytesRead` | `number` | bytes the traversal actually read |
 | `signalStats` | `readonly ObservedSignalStats[]` | frozen; empty unless `scanSamples: true` |
 
-`ok` is not a claim that the file is conformant, and a false `ok` is not a claim that it is
+A true `ok` does not mean the file is conformant, and a false `ok` does not mean it is
 unreadable. In practice the error-severity codes that survive to a report are the four scaling
 ones: `DEGENERATE_DIGITAL_RANGE`, `DEGENERATE_PHYSICAL_RANGE`, `INVERTED_DIGITAL_RANGE` and
 `LOG_TRANSFORMED_CHANNEL`. Each means one signal has no defined conversion to physical units, while
 `decodeDigital` on that same signal keeps returning the right integers. The always-fatal codes
 never reach a report, because a file carrying one cannot be opened.
 
-`recordsScanned` and `bytesRead` are what actually happened, not an estimate. A report claiming a
-file is clean also tells you how much of the file was looked at.
+`recordsScanned` and `bytesRead` are measured, not estimated, so a report that finds a file clean
+also tells you how much of the file it checked.
 
 ### ObservedSignalStats
 
@@ -253,30 +250,30 @@ because their bytes are text.
 These are digital counts (the raw integers on disk, before any scaling). Comparing them with the
 range the header declares is the cheapest recording-quality check available. An observed range far
 narrower than the declared one means the acquisition range was set much wider than the signal ever
-used. Observed extremes sitting exactly on the declared bounds is the signature of a clipped
-amplifier.
+used. Observed extremes sitting on the declared bounds are the signature of a clipped amplifier.
 
-`outOfDigitalRangeCount` above zero means the declared range is wrong, not that the samples are.
-edfcore never clamps. The count is compared against the `min`/`max` of the declared pair rather than
-against the pair as written. An inverted declaration therefore doesn't report every sample in the
-file as out of range.
+An `outOfDigitalRangeCount` above zero means the declared range is wrong, not the samples, and
+edfcore never clamps. The count is taken against the `min`/`max` of the declared pair rather than
+the pair as written, so an inverted declaration does not report every sample in the file as out of
+range.
 
 A `sampleCount` of `0` means the signal has no samples in the file at all: a signal declaring zero
 samples per record, or a file with zero records. `observedDigitalMin` and `observedDigitalMax` are
-both `0` in that case rather than infinities, so the struct stays numeric. `sampleCount === 0` is
-what tells you it's empty.
+both `0` in that case rather than infinities, so the struct stays numeric. Check
+`sampleCount === 0` to detect it.
 
 ## Scope
 
-It does not repair, and nothing in edfcore writes. It does not modify the recording, the header or
-the source: call `validateRecording` twice and you get the same report. It doesn't gate reading
-either, and a file with a hundred warnings is a file you can read. To have failures throw at parse
-time instead, use `strict: true` on `openEdf`, a different mechanism on the core side of the line.
+Validation does not repair anything, and nothing in edfcore writes. It does not modify the
+recording, the header or the source, so calling `validateRecording` twice gives the same report.
+It does not gate reading either: a file with a hundred warnings can still be read. To make failures
+throw at parse time, pass `strict: true` to `openEdf`, which is a separate mechanism in the core
+entry point.
 
-It also does not certify anything. edfcore's physical values are compared sample by sample against
-pyEDFlib's, and separately against MNE's, by the golden harness under `tests/corpus/` — but that is
-a statement about decoding, not about conformance. Treat a clean report as "edfcore found nothing to
-complain about", which is a useful statement and a smaller one than "this file is conformant".
+It does not certify conformance either. The golden harness under `tests/corpus/` compares edfcore's
+physical values sample by sample with pyEDFlib's, and separately with MNE's, but that tests
+decoding, not conformance. A clean report means edfcore found no problems, which is a smaller claim
+than "this file is conformant".
 
 ## Where to go next
 
