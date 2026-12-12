@@ -3,10 +3,10 @@ title: "API: primitives"
 description: "The low-level pieces: parseHeader, decodeDigital, toPhysical and the exact-tick time helpers that the readers are built from."
 section: Reference
 order: 2
-lead: Every function here takes bytes or plain values and returns plain values. No promises, no source, no hidden state. Each one is testable from a Uint8Array literal with no mocks.
+lead: Every function here takes bytes or plain values and synchronously returns plain values, without a ByteSource or hidden state. You can test each one from a Uint8Array literal without mocks.
 ---
 
-The primitives are the layer the [reading functions](/docs/api-reading) are built out of. Reach for them directly when you already hold bytes (from a WebSocket, a zip entry, a database blob), or to decode the same buffer twice without re-reading it.
+The primitives are the layer the [reading functions](/docs/api-reading) are built from. Use them directly when you already hold bytes (from a WebSocket, a zip entry, a database blob), or to decode the same buffer twice without re-reading it.
 
 Each function's result shape is summarised with it. [Types](/docs/api-types) lists every public shape in full.
 
@@ -40,14 +40,14 @@ function parseHeader(
 
 Parses an EDF, EDF+, BDF or BDF+ header.
 
-`headerBytes` must hold at least `256 * (ns + 1)` bytes. Anything beyond that is ignored, so a caller that over-read is free to pass its whole buffer.
+`headerBytes` must hold at least `256 * (ns + 1)` bytes. Anything beyond that is ignored, so if you read more than the header you can pass the whole buffer.
 
-**`sourceByteLength` is a required positional argument, and it is the size of the whole file, not the length of `headerBytes`.** Two parsing steps need it, and neither can be skipped:
+`sourceByteLength` is a required positional argument: the size of the whole file, not the length of `headerBytes`. Two parsing steps need it:
 
-- **Recovering `recordCount = -1`.** That value is the EDF+ sanctioned way of saying the writer never closed the file, and it's common in real corpora. The only way to learn the real count is `floor((sourceByteLength - headerByteLength) / recordByteLength)`. Without the file size there is no answer.
-- **Detecting truncation.** A header declaring 2880 records over a file that only holds 2879 whole ones is a truncated download. edfcore reports `TRUNCATED_FILE` and sets `recordCount` to what is actually present. The difference between those two numbers is not the only evidence: a writer that flushes its record-count field as it goes and then dies mid-record leaves the count agreeing with the whole records on disk and a fraction of one more after them. That earns `PARTIAL_FINAL_RECORD`, with `recordCount` unchanged and `recordCountSource` still `'headerField'`. Both findings need the file size, and without it neither is reachable — a header-only buffer looks like a complete file whose records all happen to be missing.
+- **Recovering `recordCount = -1`.** EDF+ sanctions that value for a file the writer never closed, and it is common in published corpora. The count can only be recovered as `floor((sourceByteLength - headerByteLength) / recordByteLength)`, which needs the file size.
+- **Detecting truncation.** A header declaring 2880 records over a file that only holds 2879 whole ones is a truncated download. edfcore reports `TRUNCATED_FILE` and sets `recordCount` to what is actually present. The difference between those two numbers is not the only evidence: a writer that flushes its record-count field as it goes and then dies mid-record leaves the count agreeing with the whole records on disk and a fraction of one more after them. That is reported as `PARTIAL_FINAL_RECORD`, with `recordCount` unchanged and `recordCountSource` still `'headerField'`. Both findings need the file size. Without it, a header-only buffer looks like a complete file whose records are all missing.
 
-Pass `bytes.byteLength` for an in-memory file, or `source.byteLength` for a `ByteSource`. Passing the length of a header-only buffer isn't an error edfcore can detect. It reports `recordCount: 0` with `recordCountSource: 'sourceByteLength'`, which is the correct answer to the question you asked.
+Pass `bytes.byteLength` for an in-memory file, or `source.byteLength` for a `ByteSource`. edfcore cannot detect that you passed the length of a header-only buffer. It reports `recordCount: 0` with `recordCountSource: 'sourceByteLength'`, which is correct for the size you gave.
 
 Throws a plain `RangeError` when `sourceByteLength` is not a non-negative safe integer, which is a caller bug rather than a file defect. Throws `EdfFormatError` for a defect that makes further parsing meaningless: fewer than 256 bytes, a header shorter than the signal count implies, or a zero-byte data record. An EDF+ file with no annotations signal throws too.
 
@@ -62,7 +62,7 @@ console.log(header.recordCount);        // 10
 console.log(header.recordCountSource);  // 'headerField'
 ```
 
-Validation order is pinned and tested. Under `strict: true` the first would-be diagnostic throws, so the order decides which error a broken file reports. Moving a check is a behavioural change even when every individual check is unaltered.
+Validation order is fixed and tested. Under `strict: true` the first would-be diagnostic throws, so the order decides which error a broken file reports. Moving a check is a behavioural change even when every individual check is unaltered.
 
 ### EdfHeader
 
@@ -105,7 +105,7 @@ Validation order is pinned and tested. Under `strict: true` the first would-be d
 | `physicalDimension` | `string` | Trimmed. `raw.physicalDimension` keeps the padding. |
 | `unit` | `string` | Normalised for comparison only. The several encodings of micro all become `u`. |
 | `physicalMinimum` | `number` | As declared. |
-| `physicalMaximum` | `number` | **May be less than the minimum.** That is a negative amplifier gain, it is legal, and edfcore never "fixes" it. |
+| `physicalMaximum` | `number` | May be less than the minimum. That is a negative amplifier gain, it is legal, and edfcore does not "fix" it. |
 | `digitalMinimum` | `number` | As declared. |
 | `digitalMaximum` | `number` | As declared. |
 | `samplesPerRecord` | `number` | Authoritative. Sample indexing uses this, never a rate. |
@@ -120,7 +120,7 @@ Validation order is pinned and tested. Under `strict: true` the first would-be d
 
 ### EdfStartTime
 
-EDF records local time at the patient with no timezone, so edfcore never produces a `Date`. A `Date` applies the reader's zone, and is worst exactly at DST boundaries.
+EDF records local time at the patient with no timezone, so edfcore never produces a `Date`. A `Date` applies the reader's zone, and is least reliable at DST boundaries.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -128,7 +128,7 @@ EDF records local time at the patient with no timezone, so edfcore never produce
 | `recordingIdDate` | `EdfCalendarDate \| undefined` | From the EDF+ recording-identification `Startdate` subfield (the only unambiguous four-digit year, and the only way past 2084). |
 | `resolvedDate` | `EdfCalendarDate \| undefined` | `recordingIdDate` when present, otherwise `headerDate`. |
 | `dateSource` | `'headerField' \| 'recordingIdField' \| 'none'` | Which one won. |
-| `clock` | `EdfClockTime` | `{ hour, minute, second }`. Reports midnight when the field was unparseable, and says so in a diagnostic. |
+| `clock` | `EdfClockTime` | `{ hour, minute, second }`. Midnight when the field was unparseable; a diagnostic records the substitution. |
 | `clockSource` | `'headerField' \| 'none'` | Which of those two it is. Midnight is a believable start for a sleep study, so a refused clock is otherwise indistinguishable from a real one. |
 | `secondsSinceMidnight` | `number` | Derived from `clock`. |
 
@@ -147,13 +147,13 @@ function decodeDigital(
 ): Int32Array
 ```
 
-De-interleaves one signal out of a record range and sign-extends its samples. This is the sole owner of the 2- and 3-byte two's complement expressions. EDF is little-endian 16-bit; BDF is little-endian 24-bit sign-extended from bit 23. There's no big-endian variant of either.
+De-interleaves one signal out of a record range and sign-extends its samples. It is the only place the 2- and 3-byte two's complement expressions are implemented. EDF is little-endian 16-bit; BDF is little-endian 24-bit sign-extended from bit 23. There's no big-endian variant of either.
 
-`recordBytes` must be **exactly** `records.count * header.recordByteLength` bytes and must begin at record `records.start`. Pass the buffer [`readRecordBytes`](/docs/api-reading#readrecordbytes) returned, unsliced. The range check catches asking for records the file doesn't have. The length check catches a buffer that doesn't start where `records.start` says it does. Nothing in the bytes identifies which record they came from, so that case is unrecoverable rather than merely wrong.
+`recordBytes` must be exactly `records.count * header.recordByteLength` bytes and must begin at record `records.start`. Pass the buffer [`readRecordBytes`](/docs/api-reading#readrecordbytes) returned, unsliced. The range check catches asking for records the file doesn't have. The length check catches a buffer that doesn't start where `records.start` says it does. Nothing in the bytes identifies which record they came from, so a misplaced buffer cannot be detected from its contents.
 
 Returns an `Int32Array` of `records.count * signal.samplesPerRecord` samples, still in digital units.
 
-`out` is the reuse path. When supplied and long enough it is written in place and no allocation happens. A longer array is narrowed with `subarray`, which shares its memory, so `result.length` still equals the true sample count. An `out` that is too short throws a plain `RangeError`. So does an `out` of the wrong kind: the length was checked and the kind was not until 0.6.134, and this call hands its `out` back, so anything but an `Int32Array` reached the caller in place of the array the signature promises. The kind is matched by tag rather than by `instanceof`, so a typed array built in another realm still passes.
+`out` lets you reuse an array. If it is long enough, the samples are written into it and nothing is allocated. A longer array is narrowed with `subarray`, which shares its memory, so `result.length` still equals the sample count. An `out` that is too short throws a plain `RangeError`, and so does an `out` that is not an `Int32Array`. Until 0.6.134 only the length was checked, and because this call returns its `out`, any other kind of array reached the caller in place of the array the signature promises. The kind is matched by tag rather than by `instanceof`, so a typed array built in another realm still passes.
 
 Throws `EdfChannelNotFoundError` for a signal the header does not have, `EdfRangeError` for a bad range or a mis-sized buffer, and `EdfBudgetError` when the allocation would exceed `maxMaterializeBytes`. The budget check runs before the allocation, never during.
 
@@ -198,9 +198,9 @@ function toPhysical(
 
 Converts digital counts into the signal's own physical units, in float64 throughout. `digital` is any `ArrayLike<number>`: an `Int32Array` from `decodeDigital`, or a plain array.
 
-The expression is `physical = bitValue * (offset + digital)`, and it is **pinned**. It is numerically worse than the obvious `physicalMinimum + (digital - digitalMinimum) * gain`. It is EDFlib's exact form, kept verbatim so that edfcore's float64 output *can* be compared bit for bit against pyEDFlib and EDFlib. That parity is measured, not intended: `tests/corpus/golden-values.test.ts` reads fixtures written and read back by pyEDFlib's own writer and compares every physical sample against the IEEE-754 bits pyEDFlib produced, with `Object.is` — so a one-ULP difference fails. The harness has existed since 0.2.34-0.2.48 and its goldens are committed, so it runs on a fresh clone. The two forms disagree by up to about 9.3e-10 LSB (ten orders of magnitude below the quantisation floor). On asymmetric ranges they differ on nearly half the samples by one ULP. If your pipeline cross-validates against a Python reader, that shared expression is why the numbers are expected to agree.
+The expression is `physical = bitValue * (offset + digital)`, and tests hold it to that form. It is numerically worse than the obvious `physicalMinimum + (digital - digitalMinimum) * gain`, but it is EDFlib's exact form, kept verbatim so that edfcore's float64 output can be compared bit for bit against pyEDFlib and EDFlib. The comparison is made by `tests/corpus/golden-values.test.ts`, which reads fixtures written and read back by pyEDFlib's own writer and compares every physical sample against the IEEE-754 bits pyEDFlib produced, with `Object.is`, so a one-ULP difference fails. The harness has existed since 0.2.34-0.2.48 and its goldens are committed, so it runs on a fresh clone. The two forms disagree by up to about 9.3e-10 LSB (ten orders of magnitude below the quantisation floor), and on asymmetric ranges they differ by one ULP on nearly half the samples. If your pipeline cross-validates against a Python reader, this shared expression is why the numbers are expected to agree.
 
-Float64 is a contract, never Float32. Float32 carries 24 significand bits, so a 24-bit BDF sample scaled into it loses about a quarter of a quantisation step.
+The output is always Float64, never Float32. Float32 carries 24 significand bits, so a 24-bit BDF sample scaled into it loses about a quarter of a quantisation step.
 
 Throws `EdfScalingError` when `signal.scale` is `undefined`. The error carries `code`, `signalIndex` and `label`, and its message names the raw header fields it read. `decodeDigital` keeps working on that signal.
 
@@ -208,13 +208,13 @@ Throws `EdfScalingError` when `signal.scale` is `undefined`. The error carries `
 | --- | --- |
 | `DEGENERATE_DIGITAL_RANGE` | `digitalMinimum === digitalMaximum`, which makes the gain a division by zero. |
 | `DEGENERATE_PHYSICAL_RANGE` | `physicalMinimum === physicalMaximum`, so every sample maps to one value. |
-| `INVERTED_DIGITAL_RANGE` | `digitalMinimum > digitalMaximum`, and edfcore will not guess which the writer meant. |
+| `INVERTED_DIGITAL_RANGE` | `digitalMinimum > digitalMaximum`, so which bound the writer meant is ambiguous. |
 | `LOG_TRANSFORMED_CHANNEL` | Physical dimension `Filtered`: the values are log-compressed and the linear formula would be wrong by orders of magnitude. |
 | `SCALE_UNAVAILABLE` | No scale, and none of the above explains it. |
 
-`out` behaves exactly as in `decodeDigital`: reused when long enough, narrowed with `subarray` when longer, a plain `RangeError` when shorter — and a plain `RangeError` when it is not a `Float64Array`. That last one is not pedantry. Physical values are fractional, so an `Int32Array` truncates every one of them, and for a bit value below 1 — most EEG in microvolts — the call returned a buffer of zeros as if it were the signal. Nothing said so until 0.6.134.
+`out` behaves exactly as in `decodeDigital`: reused when long enough, narrowed with `subarray` when longer, a plain `RangeError` when shorter, and a plain `RangeError` when it is not a `Float64Array`. Physical values are fractional, so an `Int32Array` truncates every one of them. For a bit value below 1 (most EEG in microvolts) the call returned a buffer of zeros in place of the signal, with no error, until 0.6.134.
 
-`digital` is checked too: it must have a length, and the first of its elements must be a number. A string has a length and its characters are not numbers, so `toPhysical(signal, 'abc')` produced a full-length array of `NaN` — which a plotting library draws as a break in the line, the one thing an envelope reserves `NaN` to mean.
+`digital` is checked too: it must have a length, and its first element must be a number. A string has a length but its characters are not numbers, so `toPhysical(signal, 'abc')` produced a full-length array of `NaN`. A plotting library draws that as a break in the line, which is the only thing an envelope uses `NaN` to mean.
 
 ```ts
 import { getSignal, toPhysical } from 'edfcore';
@@ -238,9 +238,9 @@ function clampToDigitalRange(
 ): Int32Array
 ```
 
-Clamps samples to the declared digital range. **Post-hoc only. Nothing on the read path calls this.**
+Clamps samples to the declared digital range, after decoding. Nothing on the read path calls this.
 
-It exists for one job: cross-validating against a consumer that clamps. EDFlib clamps samples to the declared digital range when it loads them. If your numbers differ from a Python reader's only at the extremes, this is the difference.
+Use it to cross-validate against a reader that clamps. EDFlib clamps samples to the declared digital range when it loads them, so if your numbers differ from a Python reader's only at the extremes, clamping is the difference.
 
 Clamping is to `[min(digMin, digMax), max(digMin, digMax)]` rather than to `[digMin, digMax]`. That matters for an inverted declaration, where the naive bounds are empty and collapse every sample onto a single value.
 
@@ -267,11 +267,11 @@ The returned shape is documented under [`readAnnotations`](/docs/api-reading#rea
 
 Three rules the rest of the library depends on:
 
-1. The **first** TAL of the **first** annotations signal of the file is that record's timekeeping TAL. "First" is a position, not "the first one that parsed". "First annotations signal" means `header.annotationSignalIndices[0]`, whatever this call was asked for. An additional annotations signal carries no timekeeping, so its first TAL is a real event and stays.
-2. `recordOnsetTicks` has one entry for **every** record in the decoded range, always.
+1. The first TAL of the first annotations signal of the file is that record's timekeeping TAL. "First" is a position, not "the first one that parsed". "First annotations signal" means `header.annotationSignalIndices[0]`, whatever this call was asked for. An additional annotations signal carries no timekeeping, so its first TAL is a real event and stays.
+2. `recordOnsetTicks` has one entry for every record in the decoded range, always.
 3. Onsets are exposed under both conventions as separately named fields, never as an option.
 
-Passing `signalIndices` that omits the timekeeping signal is legal and means no timekeeping is read. Every `recordOnsetTicks` entry then falls back to the nominal grid. Passing a data-signal index throws a plain `RangeError` — a signal the file has, of the wrong kind. An index the file does not have is a different mistake and throws `EdfChannelNotFoundError`, as every other entry point taking a signal index does.
+Passing `signalIndices` that omits the timekeeping signal is legal and means no timekeeping is read. Every `recordOnsetTicks` entry then falls back to the nominal grid. Passing a data-signal index throws a plain `RangeError`: the signal exists but is the wrong kind. An index the file does not have is a different mistake and throws `EdfChannelNotFoundError`, as every other entry point taking a signal index does.
 
 Diagnostic volume is bounded. `TIMEKEEPING_TAL_MISSING` is reported per record, because it names a record whose onset was derived and that information exists nowhere else. `NEGATIVE_ANNOTATION_ONSET` and `TIMEKEEPING_TAL_NONCONFORMANT` are reported once per call. Grammar defects are deduplicated per region and carry an occurrence count.
 
@@ -288,7 +288,7 @@ console.log(annotations[0].text, annotations[0].onsetTicks);
 console.log(recordOnsetTicks.length === records.count);
 ```
 
-Record-onset spacing and monotonicity are **not** checked here. This function produces `recordOnsetTicks`, and the timeline layer owns what a valid timeline is.
+Record-onset spacing and monotonicity are not checked here. This function produces `recordOnsetTicks`, and the timeline layer decides what a valid timeline is.
 
 ## resolveTimeWindow
 
@@ -301,15 +301,15 @@ function resolveTimeWindow(
 ): readonly RecordRange[]
 ```
 
-Answers "which records does this window cost?" **before** a byte is read, so the price of a window is auditable. This is the function [`readWindow`](/docs/api-reading#readwindow) calls first.
+Returns the records a window needs before any byte is read, so you can check what a window will cost. [`readWindow`](/docs/api-reading#readwindow) calls it first.
 
 Returns one `RecordRange` per contiguous run the window overlaps, in time order. Empty when the window falls entirely inside a gap, entirely outside the recording, or has a non-positive duration. The interval is half-open `[start, start + duration)`, so a zero-length window contains no time and therefore no samples.
 
 Ranges are record-aligned and are therefore usually wider than the window. A record is the smallest unit the file can be read by; [`trimToWindow`](#trimtowindow) is how you narrow the samples afterwards.
 
-With `index.segments` present (`coverage === 'complete'`) the answer is exact. With a probed index it is exact only while the file is contiguous, which is precisely what `spanTicks === coveredTicks` states. Otherwise this function throws a plain `RangeError` rather than guessing at onsets nobody has read.
+With `index.segments` present (`coverage === 'complete'`) the answer is exact. With a probed index it is exact only while the file is contiguous, which is what `spanTicks === coveredTicks` states. Otherwise this function throws a plain `RangeError` rather than guessing at onsets nobody has read.
 
-Every comparison inside is integer or rational arithmetic on ticks, records and `samplesPerRecord`. `round(t * sampleRateHz)` appears nowhere. `sampleRateHz` is derived and often not representable (256/3 Hz is a real record duration of 3 s with 256 samples). Rounding through it walks the answer off by a sample near every large `t`.
+Every comparison inside is integer or rational arithmetic on ticks, records and `samplesPerRecord`; nothing computes `round(t * sampleRateHz)`. `sampleRateHz` is derived and often not representable (256/3 Hz, from a 3 s record of 256 samples, occurs in real files), and rounding through it puts the answer off by a sample near every large `t`.
 
 ```ts
 // One second from t = 2.5, on a file with 1 s records: it straddles records 2 and 3.
@@ -336,13 +336,13 @@ function trimToWindow(
 
 Narrows one record-aligned `EdfChunkSignal` to exactly the samples inside `[startSeconds, startSeconds + durationSeconds)`.
 
-Sample `j` of the chunk is inside the window when the tick edfcore **publishes** for it — `ceil(j * recordDuration / samplesPerRecord)`, the value `gridSampleStartTicks` and `sampleStartTicksOf` report — falls in `[relativeStart, relativeEnd)`. Since `ceil(x) >= R` iff `x > R - 1`, both edges stay integer bigint products of on-disk quantities (no division, no sample rate, no float bound), so the boundary sample is the same one on every platform.
+Sample `j` of the chunk is inside the window when the tick edfcore publishes for it falls in `[relativeStart, relativeEnd)`. That tick is `ceil(j * recordDuration / samplesPerRecord)`, the value `gridSampleStartTicks` and `sampleStartTicksOf` report. Since `ceil(x) >= R` iff `x > R - 1`, both edges stay integer bigint products of on-disk quantities (no division, no sample rate, no float bound), so every platform picks the same boundary sample.
 
-The comparison is against the published tick, not the sample's exact rational start. The two differ whenever a boundary is not a whole tick — 256 samples in a one-second record puts sample 1 at 39,062.5 ticks, published as 39,063 — and selecting on the exact start excluded the very sample a caller had aligned the window to (fixed in 0.3.56).
+The comparison is against the published tick, not the sample's exact rational start. The two differ whenever a boundary is not a whole tick (256 samples in a one-second record puts sample 1 at 39,062.5 ticks, published as 39,063), and selecting on the exact start excluded the sample a caller had aligned the window to (fixed in 0.3.56).
 
 `digital` in the result is a **subarray view** of the input's, so trimming allocates nothing and the two share memory. `sampleCount` is taken from the view, so the count and the data cannot disagree. `outOfDigitalRangeCount` is re-counted only when it can have changed and only when there is something to find.
 
-The chunk must be one contiguous run of records (what `readWindow` returns), because that's what makes the sample grid uniform across it. A window that only partly overlaps the chunk is clamped to the samples that exist. One that misses it entirely yields a zero-length result rather than an error.
+The chunk must be one contiguous run of records (what `readWindow` returns), because only then is the sample grid uniform across it. A window that only partly overlaps the chunk is clamped to the samples that exist. One that misses it entirely yields a zero-length result rather than an error.
 
 Throws `EdfChannelNotFoundError` when `chunkSignal.signalIndex` is not in `header.signals`, which means you passed a different header than the chunk was read with.
 
@@ -374,7 +374,7 @@ That per-signal difference is why `startSeconds` lives on `EdfChunkSignal` rathe
 function findSignals(header: EdfHeader, label: string): readonly EdfSignal[]
 ```
 
-Every signal with this label, in signal order. Empty when none matches. Matching is exact on the **trimmed** label and is **case-sensitive**; the argument is trimmed too, so `'  Fp1  '` matches `'Fp1'`.
+Every signal with this label, in signal order, or an empty array when none matches. Matching is exact on the trimmed label and is case-sensitive; the argument is trimmed too, so `'  Fp1  '` matches `'Fp1'`.
 
 Nothing else is normalised. EDF labels are electrode names, `'Fp1'` and `'FP1'` are written by different systems, and edfcore has no montage vocabulary to decide they are the same thing.
 
@@ -391,9 +391,9 @@ function getSignal(header: EdfHeader, selector: number | string): EdfSignal
 
 One signal, by index or by label. A numeric selector indexes `header.signals` directly.
 
-Throws `EdfChannelNotFoundError` when nothing matches, carrying `selector` and `availableLabels` so the message can list what the file actually has. Throws `EdfAmbiguousChannelError` when a label matches more than one signal, carrying `label` and `matchingIndices`.
+Throws `EdfChannelNotFoundError` when nothing matches, carrying `selector` and `availableLabels` so the message can list what the file has. Throws `EdfAmbiguousChannelError` when a label matches more than one signal, carrying `label` and `matchingIndices`.
 
-That second case is the reason this function exists. `signals.find(s => s.label === label)` returns the first of a duplicate pair and reports nothing about the second.
+The second case is the reason to use this function: `signals.find(s => s.label === label)` returns the first of a duplicate pair and reports nothing about the second.
 
 ```ts
 import { getSignal, EdfAmbiguousChannelError, type EdfHeader, type EdfSignal } from 'edfcore';
@@ -441,9 +441,9 @@ isAnnotationLabel('Fp1');               // false
 function decodeHeaderLatin1(bytes: Uint8Array): string
 ```
 
-Decodes header bytes as ISO-8859-1: byte `b` becomes code point U+00`b`, always. No trimming, no interpretation.
+Decodes header bytes as ISO-8859-1: byte `b` becomes code point U+00`b`, always. It does not trim or interpret the text.
 
-`TextDecoder` is not used on this path. Verified on Node v24.4.0, `TextDecoder('latin1')`, `'iso-8859-1'`, `'ascii'` and `'windows-1252'` all report `encoding === 'windows-1252'` yet decode `0x80` as U+0080. The WHATWG Encoding Standard mandates U+20AC for those labels, so the same header bytes produce different strings in Node and in a spec-compliant browser. `String.fromCharCode` is the identity map ISO-8859-1 actually is, and it's the same everywhere.
+`TextDecoder` is not used on this path. Verified on Node v24.4.0, `TextDecoder('latin1')`, `'iso-8859-1'`, `'ascii'` and `'windows-1252'` all report `encoding === 'windows-1252'` yet decode `0x80` as U+0080. The WHATWG Encoding Standard mandates U+20AC for those labels, so the same header bytes produce different strings in Node and in a spec-compliant browser. `String.fromCharCode` gives the identity mapping that ISO-8859-1 defines, on every platform.
 
 ```ts
 decodeHeaderLatin1(bytes.subarray(0, 8));  // '0       '
@@ -455,16 +455,16 @@ decodeHeaderLatin1(bytes.subarray(0, 8));  // '0       '
 function formatStartTimeNaive(startTime: EdfStartTime): string | undefined
 ```
 
-Renders the recording start as `'1951-08-02T09:00:00.000'`. **There is no zone designator, because EDF has no zone.**
+Renders the recording start as `'1951-08-02T09:00:00.000'`. There is no zone designator, because EDF has no zone.
 
-Returns `undefined` when the file states no start instant, which is **two** conditions, not one:
+Returns `undefined` when the file states no start instant, which happens in either of two cases:
 
 | Condition | What the file did |
 | --- | --- |
 | `startTime.resolvedDate === undefined` | neither the `dd.mm.yy` field nor the EDF+ `Startdate` subfield gave a date |
 | `startTime.clockSource === 'none'` | the `hh.mm.ss` field failed its grammar, so `startTime.clock` is a substituted midnight |
 
-The second was added in 0.3.17 and matters more than it looks: without it a file whose starttime reads `23.59.60` came back as `...T00:00:00.000`, a wall-clock instant the file never gave — and for a sleep study midnight is the most believable start there is. A caller who checks only `resolvedDate` before calling will still see `undefined`.
+The second case was added in 0.3.17. Before that, a file whose starttime reads `23.59.60` came back as `...T00:00:00.000`, a wall-clock instant the file never gave, and for a sleep study midnight is the most believable start there is. A caller who checks only `resolvedDate` before calling will still see `undefined`.
 
 The milliseconds are always `.000`. The header stores whole seconds. The sub-second start of an EDF+ recording lives in record 0's timekeeping TAL (`timeline.startOffsetSeconds`).
 
@@ -485,15 +485,15 @@ function formatDiagnostics(
 
 Renders a diagnostic array as a multi-line report, one block per diagnostic. Returns `''` for an empty list, so the result concatenates into a larger report without a stray blank line.
 
-Layout only. By the message contract a diagnostic's own message already names the field, the raw bytes as written, the rule and the next step. This adds structure: severity marker, code, location, bytes as hex. Output is deterministic: no locale-sensitive formatting, no unordered iteration, and no ANSI escapes unless you ask for them.
+This function only lays out the report. By the message contract, each diagnostic's own message already names the field, the raw bytes as written, the rule and the next step; this adds a severity marker, the code, the location and the bytes as hex. Output is deterministic: no locale-sensitive formatting, no unordered iteration, and no ANSI escapes unless you ask for them.
 
 | `FormatDiagnosticsOptions` | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `color` | `boolean` | `false` | ANSI colour by severity: red for `error`, yellow for `warning`, cyan for `info`, dim for detail lines. |
-| `maxItems` | `number` | all | Show at most this many, then a dim `... and N more`. `Infinity` means no cap; a fractional limit floors. `NaN` is refused with a `RangeError`, because an option computed from an absent config key is a mistake rather than a request for the default, and so is anything that is not a number at all — a `--limit` flag, a query parameter and a config key all arrive as text, and until 0.6.115 `'3'` was coerced and printed three blocks with nothing saying so. `0` and any negative render no blocks, leaving that notice alone — this function has no summary line of its own. |
-| `redactFields` | `readonly string[]` | none | Field names whose CONTENT is replaced with `[redacted]`. Pass `['patientId', 'recordingId']` before a report leaves your machine: a diagnostic quotes the raw bytes as written, and for an identification field those bytes are a person's name and birth date. The code, severity, byte offset and rule still print. A name outside the redactable vocabulary is refused rather than ignored — and so is a bare name where the list belongs: a string is iterable, so `redactFields: 'patientId'` walked its characters and reported `"p"` until 0.6.143. |
+| `maxItems` | `number` | all | Show at most this many, then a dim `... and N more`. `Infinity` means no cap; a fractional limit floors. `NaN` is refused with a `RangeError`, because an option computed from an absent config key is a mistake, not a request for the default. So is anything that is not a number: a `--limit` flag, a query parameter and a config key all arrive as text, and until 0.6.115 `'3'` was coerced and printed three blocks with no warning. `0` and any negative render no blocks, only that notice, since this function has no summary line of its own. |
+| `redactFields` | `readonly string[]` | none | Field names whose content is replaced with `[redacted]`. Pass `['patientId', 'recordingId']` before a report leaves your machine: a diagnostic quotes the raw bytes as written, and for an identification field those bytes are a person's name and birth date. The code, severity, byte offset and rule still print. A name outside the redactable vocabulary is refused, not ignored, and so is a bare string in place of the list: a string is iterable, so until 0.6.143 `redactFields: 'patientId'` walked its characters and reported `"p"`. |
 
-Raw byte runs are elided after 24 bytes with a `+N more` count: a report is a summary, not a hex dump.
+Raw byte runs are cut off after 24 bytes, with a `+N more` count.
 
 ```ts
 import { formatDiagnostics } from 'edfcore';
@@ -525,7 +525,7 @@ info [DATE_CLIPPED_TO_1985_2084] startdate field (8 bytes at offset 168) is "01.
 | `BDF_DIGITAL_MAX` | `8388607` | |
 | `EDF_RECOMMENDED_MAX_RECORD_BYTES` | `61440` | An EDF specification *recommendation*, not a limit. Exceeding it is a warning, never an error. Reads are record-aligned, so it is also the smallest amount of data any read of that file can return. |
 | `TICKS_PER_SECOND` | `10000000n` | A `bigint`. Time is compared in exact 100 ns ticks, never in floats. Float equality on event times is how ERP alignment breaks. |
-| `VERSION` | `string` | The published package version, kept in sync with `package.json` by a test. Printing it into a bug report is the point; the docs do not spell it out, because a number written here goes stale the next release. |
+| `VERSION` | `string` | The published package version, kept in sync with `package.json` by a test. Print it into bug reports. The docs do not give the number, because it would go stale with the next release. |
 
 ```ts
 import { TICKS_PER_SECOND, EDF_DIGITAL_MAX, VERSION } from 'edfcore';
@@ -535,4 +535,4 @@ const saturated = digital.filter((v) => v === EDF_DIGITAL_MAX).length;
 console.log(`edfcore ${VERSION}`);
 ```
 
-edfcore is pre-1.0, and that is meant literally: the API surface can still move. It is checked against real public corpora (see the [installation page](/docs/installation)), and the physical-value expression is compared bit for bit against pyEDFlib by the harness described on the [physical values](/docs/physical-values) page. Claims outside what that harness covers are well-argued rather than settled.
+edfcore is pre-1.0, so the API can still change. It is checked against public corpora (see the [installation page](/docs/installation)), and the harness described on the [physical values](/docs/physical-values) page compares the physical-value expression bit for bit against pyEDFlib. Claims outside what that harness covers rest on reasoning rather than measurement.
