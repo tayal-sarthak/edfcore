@@ -3,7 +3,7 @@ title: Reading signals
 description: Open a recording, select channels by index or label, and read a time window or a record range as decoded samples.
 section: "Guides"
 order: 1
-lead: An EDF file stores its channels interleaved inside fixed-size data records, so the unit you read is a record range, not a channel. This page covers turning a time window into samples and what a read returns.
+lead: An EDF file stores its channels interleaved inside fixed-size data records, so the unit you read is a record range, not a channel.
 ---
 
 ## The shortest useful program
@@ -30,16 +30,15 @@ const microvolts = toPhysical(fp1, chunk.signals[0].digital);
 await source.close();
 ```
 
-That guard is not ceremony. `readWindow` returns an array and `chunk.signals` is indexed, so under
-`noUncheckedIndexedAccess` both reads are `T | undefined` and the last line does not compile
-without it — which is the same shape as the array itself being the answer: a window inside an
-EDF+D gap really does select nothing.
+The guard is required. `readWindow` returns an array and `chunk.signals` is indexed, so under
+`noUncheckedIndexedAccess` both reads are `T | undefined` and the last line does not compile without
+it. The empty case also happens at runtime: a window inside an EDF+D gap selects nothing.
 
 `openEdf` reads the header and nothing else. It never scans the file, so opening a twelve-hour
 recording costs the same as opening a twelve-second one. It returns an `EdfRecording`: a plain
 object holding the `source` you passed, the parsed `header`, a `timeline`, and a record `index`.
 
-Nothing on it is a handle you have to release. If your source owns an OS resource, as
+You don't release the recording itself. If your source owns an OS resource, as
 `fileSource` does, you close the source yourself with `await recording.source.close?.()`.
 `close` is optional on `ByteSource` (the in-memory and blob adapters have nothing to release),
 so the call is spelled with `?.`.
@@ -52,8 +51,8 @@ import { blobSource, openEdf } from 'edfcore';
 const recording = await openEdf(blobSource(fileFromInput));
 ```
 
-Every adapter is covered in [data sources](/docs/data-sources); nothing else on this page depends
-on which one you chose.
+Every adapter is covered in [data sources](/docs/data-sources), and the rest of this page applies to
+all of them.
 
 ## Data records
 
@@ -63,11 +62,11 @@ a record, every channel's samples for that slice appear one after another. A 30-
 at 256 Hz with one-second records stores 256 samples of channel 0, then 256 of channel 1, and so
 on, 15,360 bytes per record.
 
-Two consequences run through the whole API. First, a channel's samples are a stripe repeated
-every `recordByteLength` bytes. No byte range holds one channel and nothing else, so asking for
-one channel still reads the records that contain it. Second, the smallest amount of a file you
-can read is one record. Any window you ask for is served by a **record-aligned** range that's
-usually wider than the window itself.
+This has two consequences for the API. First, a channel's samples are a stripe repeated every
+`recordByteLength` bytes. No byte range holds only one channel, so asking for one channel still
+reads the records that contain it. Second, the smallest amount of a file you can read is one record.
+Any window you ask for is served by a record-aligned range that's usually wider than the window
+itself.
 
 `chunk.byteLength` reports the number of bytes actually read. `trimToWindow` is the separate,
 pure step that narrows a record-aligned chunk to the samples you asked for.
@@ -104,17 +103,16 @@ wholesale because an argument was left off.
 
 ### `readWindow` always returns an array
 
-Even on a plainly continuous file, `readWindow` returns `readonly EdfChunk[]` with one element.
-It never returns a bare chunk.
+Even on a continuous file, `readWindow` returns `readonly EdfChunk[]` with one element, not a bare
+chunk.
 
 The shape comes from EDF+D, the discontinuous variant, where the recording pauses and resumes.
 The records after a gap carry onsets that jump forward. A window straddling such a gap covers two
 separate runs of records with a hole between them, and one chunk can't represent that.
 
 A window inside a gap, a window before the recording starts, a window past its end, and a window
-with zero or negative duration all return `[]`. An empty array means "no samples exist there",
-never "the read failed". Nothing is ever filled in. There's no gap-fill, and no option to enable
-one.
+with zero or negative duration all return `[]`. An empty array means "no samples exist there", not
+"the read failed". edfcore does not fill gaps, and has no option to.
 
 ```ts
 const chunks = await readWindow(recording, {
@@ -136,7 +134,7 @@ for (const chunk of chunks) {
 > On a discontinuous file, `readWindow` maps seconds to records only after the gaps have been
 > located. Opening a file never scans it, so `recording.index.coverage` starts as `'probed'`
 > (records 0 and *n*−1 only). `readWindow` then throws a `RangeError` explaining that a probed
-> index knows where neither the gap nor the records after it start. `EdfRecording` is a plain
+> index does not record where the gap or the records after it start. `EdfRecording` is a plain
 > struct, so you build a complete index and rebuild the recording around it:
 >
 > ```ts
@@ -170,10 +168,10 @@ import { findSignals, getSignal } from 'edfcore';
 const fp1 = getSignal(recording.header, 'Fp1');
 ```
 
-Matching is exact on the trimmed label and is **case-sensitive**. `'Fp1'` and `'FP1'` are written
+Matching is exact on the trimmed label and is case-sensitive. `'Fp1'` and `'FP1'` are written
 by different acquisition systems, and edfcore has no montage vocabulary for deciding they name
 the same electrode. A label that matches nothing throws `EdfChannelNotFoundError`. The error
-carries `availableLabels`, so you can show the user what the file actually contains.
+carries `availableLabels`, so you can show the user what the file contains.
 
 ### Duplicate labels
 
@@ -187,7 +185,7 @@ all, or select by index.
 
 The CHB-MIT scalp EEG corpus ships files with `'T8-P8'` declared twice. The obvious one-liner,
 `signals.find(s => s.label === label)`, returns the first match with no sign that a second
-exists. When nothing in the file says which one the writer meant, returning either is a guess.
+exists. When the file does not say which one the writer meant, returning either is a guess.
 
 `findSignals` returns every match in signal order, and an empty array when there are none.
 
@@ -211,14 +209,14 @@ three-signal file with 1,538-byte records, a ten-second window measures:
 | one call, `signalIndices: [0, 1, 2]` | 1 | 15,380 |
 | three calls, one signal each | 3 | 46,140 |
 
-Every call re-reads the same interleaved bytes, because those bytes are where all three channels
-live. Over HTTP that's three round trips for data you already had. De-interleaving happens in
-memory after the read, so adding a channel to `signalIndices` costs decode time and an output
-array, never another request.
+Every call re-reads the same interleaved bytes, because all three channels are stored in them. Over
+HTTP that's three round trips for data you already had. De-interleaving happens in memory after the
+read, so adding a channel to `signalIndices` costs decode time and an output array, not another
+request.
 
 Asking for one channel out of thirty does not read 1/30th of the bytes. It reads all of them and
-decodes one. `chunk.byteLength` reports the real figure, so the overread is a number in your
-result rather than a surprise in a network panel.
+decodes one. `chunk.byteLength` reports the figure, so the overread shows up in your result and
+not only in a network panel.
 
 ## What a chunk contains
 
@@ -242,13 +240,13 @@ On a file with 1,538-byte records and a 1,024-byte header, that chunk is:
 | `precededByGap` | `undefined` | an `EdfGap` when one sits immediately before this chunk |
 | `diagnostics` | `[]` | defects found in the annotation regions of these records |
 
-`startSeconds` is the record's *true* start. On EDF+D that is not `start * recordDuration`. The
-onsets are decoded from the annotation regions already inside the bytes of this read. They cost
+`startSeconds` is the record's true start, which on EDF+D is not `start * recordDuration`. The
+onsets are decoded from the annotation regions already inside the bytes of this read, so they cost
 no extra I/O, and a gap cannot make the number wrong.
 
-`precededByGap` is `undefined` whenever the index is still `'probed'`. That reports that nobody
-has read the onsets in between, not that there is no gap. Build a complete index to get the
-question answered.
+`precededByGap` is `undefined` whenever the index is still `'probed'`. In that case `undefined`
+means the onsets in between have not been read, not that there is no gap. Build a complete index to
+find out.
 
 Each entry of `chunk.signals` is an `EdfChunkSignal`:
 
@@ -273,7 +271,7 @@ own failure mode (see [physical values](/docs/physical-values)).
 
 Ask for `[30.5, 32.5)` on a file with one-second records and you'll get records 30 through 32.
 That is three records, 768 samples at 256 Hz, starting at 30 s. The chunk is wider than the window
-because a record is the smallest thing the file can be read by.
+because a record is the smallest unit the file can be read in.
 
 `trimToWindow` narrows one signal of a chunk to exactly the samples inside the window:
 
@@ -298,23 +296,22 @@ nothing and the two share storage. Do not write into one expecting the other to 
 ### Integer sample indexing
 
 `trimToWindow` compares integers. Sample *j* of the chunk is inside the window when the tick edfcore
-publishes for it — `ceil(j * recordDuration / samplesPerRecord)`, the value `gridSampleStartTicks`
-and `sampleStartTicksOf` report — falls in `[relativeStart, relativeEnd)`. Since `ceil(x) >= R` iff
+publishes for it (`ceil(j * recordDuration / samplesPerRecord)`, the value `gridSampleStartTicks`
+and `sampleStartTicksOf` report) falls in `[relativeStart, relativeEnd)`. Since `ceil(x) >= R` iff
 `x > R - 1`, both edges are integer `bigint` products of quantities taken from the header as
-written. It never computes `round(t * sampleRateHz)`: no division, no sample rate, no
-floating-point bound.
+written. It never computes `round(t * sampleRateHz)`: no division, no sample rate, no floating-point
+bound.
 
 Comparing against the sample's exact rational start instead excluded the sample a caller had aligned
-the window to, whenever a boundary was not a whole tick — half of all indices at 256 samples per
+the window to whenever a boundary was not a whole tick: half of all indices at 256 samples per
 second (fixed in 0.3.56).
 
 `signal.samplesPerRecord` is the authoritative quantity and is what indexing uses.
-`signal.sampleRateHz` is *derived* and is provided for display. It is `undefined` when the record
+`signal.sampleRateHz` is derived and is provided for display. It is `undefined` when the record
 duration is zero, which is legal EDF.
 
-A derived rate is frequently not representable. A file that declares a 3-second record with 256
-samples has a sample rate of 85.333… Hz. No float holds that exactly, and the error grows with
-*t*:
+A derived rate often cannot be represented exactly. A file that declares a 3-second record with 256
+samples has a sample rate of 85.333… Hz. A float cannot hold that, and the error grows with *t*:
 
 ```ts
 // A file declaring 256 samples per 3 s record.
@@ -335,7 +332,7 @@ Math.round(100 * signal.sampleRateHz);  // 8533 — a sample that starts at 99.9
 > **Note**
 > On this file the two answers disagree at a third of all integer second boundaries (1,000 of the
 > first 3,001), always by exactly one sample. The float answer lands one sample early, so it
-> pulls data from before the window. A one-sample shift is invisible on a trace and fatal to an
+> pulls data from before the window. A one-sample shift is invisible on a trace but misaligns an
 > average across epochs.
 
 ## Files with several sample rates
@@ -373,9 +370,9 @@ const digital = decodeDigital(recording.header, bytes, records, signal.index, re
 // digital shares memory with `reuse`; nothing was allocated.
 ```
 
-An `out` array longer than needed is narrowed with `subarray`. The zero-allocation path survives,
-and `digital.length` still equals the true sample count, so spare capacity can't be mistaken for
-data. An `out` array that is too short throws a `RangeError` naming both lengths.
+An `out` array longer than needed is narrowed with `subarray`. That keeps the path allocation-free,
+and `digital.length` still equals the sample count, so spare capacity can't be mistaken for data. An
+`out` array that is too short throws a `RangeError` naming both lengths.
 
 `toPhysical` takes an `out` the same way. The convenience layer (`readWindow`, `readRecords`)
 allocates per call. Drop to `readRecordBytes` plus `decodeDigital` when you need the allocation

@@ -1,6 +1,6 @@
 ---
 title: Quick start
-description: Open an EDF file in the browser or in Node and get real physical sample values on screen.
+description: Open an EDF file in the browser or in Node and print physical sample values.
 section: "Start here"
 order: 2
 lead: The shortest path from a file the user picked, or a path on disk, to a Float64Array of microvolts. Both runtimes use the same five functions; only the first one differs.
@@ -20,7 +20,7 @@ Everything else in the library is a variation on those.
 
 ## How do I read an EDF file in the browser?
 
-Start with a file input. `blobSource` accepts a `File` straight from the picker. There's no intermediate `ArrayBuffer`, so a twelve-hour recording is read in ranges rather than loaded whole.
+Start with a file input. `blobSource` accepts a `File` directly from the picker, with no intermediate `ArrayBuffer`, so a twelve-hour recording is read in ranges rather than loaded whole.
 
 ```html
 <input type="file" id="picker" accept=".edf,.bdf">
@@ -73,13 +73,13 @@ Float64Array(5) [
 ]
 ```
 
-Two things in that output are worth pausing on. `values` is a `Float64Array`, because a 24-bit BDF sample scaled into float32 loses about a quarter of a quantisation step. And `chunk.byteLength` is the bytes that actually left the source, which is more than the 5120 bytes those 2560 samples occupy. EDF stores every channel interleaved, and the smallest readable unit is a whole data record. [Concepts](/docs/concepts) has the arithmetic.
+`values` is a `Float64Array`, because a 24-bit BDF sample scaled into float32 loses about a quarter of a quantisation step. `chunk.byteLength` is the bytes that actually left the source, which is more than the 5120 bytes those 2560 samples occupy. EDF stores every channel interleaved, and the smallest readable unit is a whole data record. [Concepts](/docs/concepts) has the arithmetic.
 
-`readWindow` returns an *array* of chunks, which is why the example indexes into it. For a continuous file that array holds exactly one chunk whenever the window overlaps the recording. It holds more than one when the window crosses a gap in a discontinuous recording. It's empty when the window contains no records at all, either outside the recording or entirely inside a gap.
+`readWindow` returns an array of chunks, so the example indexes into it. For a continuous file the array holds a single chunk whenever the window overlaps the recording. It holds more than one when the window crosses a gap in a discontinuous recording, and it is empty when the window contains no records, because it lies outside the recording or entirely inside a gap.
 
 ## How do I read an EDF file in Node.js?
 
-It's identical after the first line. `fileSource` returns a promise because it opens a file handle, and you close it when you're done. edfcore has no other lifetime mechanism yet, so wrap the work in `try`/`finally`.
+The Node version is the same after the first line. `fileSource` returns a promise because it opens a file handle, and you close it when you're done. edfcore has no other lifetime mechanism yet, so wrap the work in `try`/`finally`.
 
 ```ts
 import { getSignal, openEdf, readWindow, toPhysical } from 'edfcore';
@@ -133,13 +133,13 @@ EDF+C: 300 records of 1 s
 ]
 ```
 
-Note the third channel. The bytes of `EDF Annotations` are timestamped text, so edfcore reports its `kind` as `'annotations'` and keeps it out of `header.dataSignalIndices`. Passing its index to `readWindow` throws.
+The third channel, `EDF Annotations`, holds timestamped text, so edfcore reports its `kind` as `'annotations'` and keeps it out of `header.dataSignalIndices`. Passing its index to `readWindow` throws.
 
 `getSignal` matches the trimmed label exactly and case-sensitively. When nothing matches it throws `EdfChannelNotFoundError`, listing every label in the file. When two channels share the label, which real files do, it throws `EdfAmbiguousChannelError`, listing the indices.
 
 ## How do I read the events in an EDF+ file?
 
-Annotations come out of their own call, because they live in their own channel and have nothing to do with the sample grid.
+Annotations have their own call, because they live in their own channel and are independent of the sample grid.
 
 ```ts
 import { openEdf, readAnnotations } from 'edfcore';
@@ -175,7 +175,7 @@ try {
 
 The record range is required and has no default. Scanning a whole file for annotations is expensive, so `{ start: 0, count: recording.header.recordCount }` has to appear in your source.
 
-Each annotation carries its onset on **two axes**, each as a float and as an exact `bigint` in 100-nanosecond units. `onsetSecondsFromFirstRecord` and `onsetTicksFromFirstRecord` are rebased to the start of record 0, which is the convention EDFlib, pyEDFlib and MNE use. `onsetSecondsFromHeaderStart` and `onsetTicks` are the verbatim on-disk value. Print the seconds and compare the ticks — from the *same axis*. A file may declare a sub-second start offset in record 0, and that offset is exactly what the two axes differ by, so printing `onsetSecondsFromFirstRecord` beside a comparison on `onsetTicks` puts an event on screen in one place and tests it in another. [Annotations](/docs/annotations) has all four fields side by side.
+Each annotation carries its onset on two axes, each as a float and as an exact `bigint` in 100-nanosecond units. `onsetSecondsFromFirstRecord` and `onsetTicksFromFirstRecord` are rebased to the start of record 0, which is the convention EDFlib, pyEDFlib and MNE use. `onsetSecondsFromHeaderStart` and `onsetTicks` are the verbatim on-disk value. Print the seconds and compare the ticks, taking both from the *same axis*. A file may declare a sub-second start offset in record 0, and that offset is exactly what the two axes differ by, so printing `onsetSecondsFromFirstRecord` beside a comparison on `onsetTicks` puts an event on screen in one place and tests it in another. [Annotations](/docs/annotations) has all four fields side by side.
 
 ## Next
 
