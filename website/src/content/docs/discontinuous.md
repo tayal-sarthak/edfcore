@@ -3,19 +3,19 @@ title: Discontinuous recordings
 description: Detect gaps in an EDF+D file, build a complete record index, and read across a discontinuity.
 section: Guides
 order: 5
-lead: An EDF+D recording has holes in it, and the only place the true start of each record is written down is inside the file. This page covers how edfcore finds those holes, which calls throw until it has, and how to read a window that spans one.
+lead: An EDF+D recording has gaps, and each record's start time is stored only inside the file. edfcore reads those times to find the gaps, some calls throw until it has, and a window that spans a gap comes back as one chunk per contiguous run.
 ---
 
 ## What a discontinuity is
 
 A data record in EDF is a fixed slice of time (one second, thirty seconds, whatever the header
-declares). In a continuous recording, record *r* begins at `startOffset + r × recordDuration`.
-That's arithmetic: you can compute which record holds any instant without touching the file.
+declares). In a continuous recording, record *r* begins at `startOffset + r × recordDuration`, so
+you can compute which record holds any instant without reading the file.
 
-In a discontinuous recording it isn't. The records are still fixed-length, and they are still
-stored back to back on disk, but the time between two adjacent records can be anything. The true
-start of each record is *stored*, in that record's timekeeping TAL. The only way to know where
-record 3 sits on the time axis is to read record 3.
+In a discontinuous recording you can't. The records are still fixed-length and still stored back
+to back on disk, but the time between two adjacent records can be anything. Each record's start is
+stored in that record's timekeeping TAL, so to know where record 3 sits on the time axis you have
+to read record 3.
 
 ```text
 record         0     1     2   │← 10 s gap →│    3     4     5
@@ -23,19 +23,18 @@ starts at     0s    1s    2s   │  3s .. 13s │   13s   14s   15s
 byte offset  768  1400  2032   │            │  2664  3296  3928
 ```
 
-This happens constantly in practice. A sleep study where the amplifier was disconnected for a
-bathroom break. Long-term epilepsy monitoring where the recorder only saves the minutes around a
-detected event and drops the hours between them. A telemetry system that reconnected after a
-dropout. None of these are corrupt files. EDF+D exists so a writer can mark a hole rather than
-concatenating the two halves.
+This is common. A sleep study pauses while the amplifier is disconnected for a bathroom break.
+Long-term epilepsy monitoring saves only the minutes around each detected event and drops the
+hours between them. A telemetry system reconnects after a dropout. None of these files is corrupt.
+EDF+D exists so that a writer can mark a gap instead of joining the two halves.
 
-Reading such a file as if it were contiguous puts record 3 at t = 3 s when it truly starts at
-t = 13 s. Nothing throws, the waveform looks fine, and every event you align against it is ten
-seconds out.
+Reading such a file as if it were contiguous puts record 3 at t = 3 s when it starts at t = 13 s.
+Nothing throws and the waveform looks normal, but every event you align against it is ten seconds
+off.
 
 ## Detecting a gap
 
-Two header fields, and one comparison on the timeline:
+Use two header fields and one comparison on the timeline:
 
 ```ts
 import { openEdf } from 'edfcore';
@@ -55,38 +54,36 @@ await source.close();
 ```
 
 `variant` is the reserved field's marker, one of `EDF`, `EDF+C`, `EDF+D`, `BDF`, `BDF+C`, `BDF+D`.
-`continuity` collapses that to the distinction that changes how you read. It's `'continuous'` for
+`continuity` reduces that to the distinction that changes how you read. It's `'continuous'` for
 plain EDF, BDF, EDF+C and BDF+C, and `'discontinuous'` for the two `+D` variants.
 
 `spanSeconds` and `coveredSeconds` are computed independently, one from the two ends of the
-recording and the other from `recordCount × recordDuration`. Their being equal is a real statement
-rather than an identity.
+recording and the other from `recordCount × recordDuration`, so when they agree, that tells you
+something about the file.
 
-**Read the difference with its sign.** `spanSeconds - coveredSeconds` positive is time that sits
-inside the recording and that no record covers — ten seconds, in the file above. Negative means
-records OVERLAP: the sum of their durations exceeds the distance from the first start to the last
-end, because at least one record begins before the one before it ended, and two records claim the
-same instant. `coveredSeconds` is the sum of the record durations and nothing subtracts a
-double-counted second from it, so on an overlapping file it can exceed the span outright.
+The difference `spanSeconds - coveredSeconds` has a sign. A positive value is time inside the
+recording that no record covers: ten seconds in the file above. Negative means records OVERLAP:
+the sum of their durations exceeds the distance from the first start to the last end, because at
+least one record begins before the previous one ended, so two records cover the same instant.
+`coveredSeconds` is the sum of the record durations and nothing subtracts a double-counted second
+from it, so on an overlapping file it can exceed the span.
 
-That is not a hypothetical case the two probes cannot reach: it is the case `resolveTimeWindow`
-already names on its own. Asked for a window against a probed index it partitions the same
-comparison by sign, and says `records covering 6 s are packed into a 3.5 s span, so at least one
-record starts before the previous one ends` rather than reporting a gap. `edfcore gaps` counts
-holes and overlaps apart for the same reason, and `RECORD_ONSET_SPACING_VIOLATION` is what an
-overlap earns at open time.
+The two probes can detect this case, and `resolveTimeWindow` handles it separately. Asked for a
+window against a probed index, it splits the same comparison by sign, and instead of a gap it
+reports `records covering 6 s are packed into a 3.5 s span, so at least one
+record starts before the previous one ends`. `edfcore gaps` counts gaps and overlaps separately
+for the same reason, and an overlap gets `RECORD_ONSET_SPACING_VIOLATION` at open time.
 
 > **Warning**
-> `EDF+C` is a claim the writer made, not a fact the format enforces, and files marked continuous
-> that contain real gaps exist. Compare `spanSeconds` against `coveredSeconds` on *every* file
-> rather than trusting `continuity`. When they disagree on a file marked continuous, edfcore
-> reports `DISCONTINUITY_IN_CONTINUOUS_FILE` and the calls below behave exactly as they would on
-> an EDF+D file.
+> `EDF+C` is the writer's claim, and the format does not enforce it: some files marked continuous
+> contain gaps. Compare `spanSeconds` against `coveredSeconds` on every file instead of trusting
+> `continuity`. When they disagree on a file marked continuous, edfcore reports
+> `DISCONTINUITY_IN_CONTINUOUS_FILE` and the calls below behave as they would on an EDF+D file.
 
 ## The probed index
 
-`openEdf` never scans. On an EDF+ or BDF+ file it reads the header in two ranges, then probes
-exactly two records (the first and the last) for their timekeeping onsets. Four reads, whatever the
+`openEdf` does not scan. On an EDF+ or BDF+ file it reads the header in two ranges, then probes
+two records (the first and the last) for their timekeeping onsets. That is four reads, whatever the
 file size:
 
 ```text
@@ -96,12 +93,11 @@ file size:
 { offset: 3928, length: 632 }   record 5
 ```
 
-Two probes detect any **net** drift of the timeline, which is what `spanSeconds ≠ coveredSeconds`
-above is reporting. They aren't a proof of contiguity: a gap that an overlap elsewhere cancels
-exactly leaves both ends where a contiguous file would put them. Only reading every onset can rule
-that out.
+Two probes detect any net drift of the timeline, which is what `spanSeconds ≠ coveredSeconds`
+above reports. They don't prove contiguity: if an overlap elsewhere cancels a gap exactly, both
+ends sit where a contiguous file would put them. Only reading every onset rules that out.
 
-The index `openEdf` hands back marks what it hasn't checked:
+The index `openEdf` returns marks what it hasn't checked:
 
 ```ts
 recording.index.coverage;   // 'probed'
@@ -110,19 +106,18 @@ recording.index.gaps;       // undefined
 recording.index.recordCount;
 ```
 
-`segments` and `gaps` are `undefined`, not `[]`. An empty array would read as "this recording has
-no gaps", and nobody has checked. The fields are declared
-`readonly segments: readonly EdfSegment[] | undefined`, so `strictNullChecks` makes you deal with
-it.
+`segments` and `gaps` are `undefined`, not `[]`, because an empty array would say "this recording
+has no gaps" when nothing has checked. The fields are declared
+`readonly segments: readonly EdfSegment[] | undefined`, so `strictNullChecks` makes you handle the
+`undefined`.
 
-A file with no annotations signal at all (plain EDF or BDF) is probed **zero** times. Without a
-timekeeping TAL there are no per-record onsets on disk, so record *r* starts at
-`r × recordDuration` by definition.
+A file with no annotations signal (plain EDF or BDF) is not probed. Without a timekeeping TAL
+there are no per-record onsets on disk, so record *r* starts at `r × recordDuration` by
+definition.
 
 ### Time windows on a probed index
 
-Ask a probed index to map seconds to records on a file that has a gap, and it throws instead of
-guessing:
+If you ask a probed index to map seconds to records on a file that has a gap, it throws:
 
 ```ts
 await readWindow(recording, { startSeconds: 0, durationSeconds: 20, signalIndices: [0] });
@@ -133,13 +128,13 @@ await readWindow(recording, { startSeconds: 0, durationSeconds: 20, signalIndice
 // returns, or locate the window with index.locate(seconds).
 ```
 
-That's a plain `RangeError` rather than an `EdfError`, and `isEdfError` returns `false` for it.
-Nothing is wrong with the file. The question can't be answered from what has been read.
+This is a plain `RangeError`, not an `EdfError`, and `isEdfError` returns `false` for it: nothing
+is wrong with the file, but the question can't be answered from what has been read.
 
 ### `locate`
 
-The throw is specific to mapping a *window* to records without knowing the onsets.
-`index.locate(seconds)` answers the same kind of question exactly, and pays for it in reads:
+The throw applies only to mapping a window to records without knowing the onsets.
+`index.locate(seconds)` answers the same kind of question exactly, at the cost of extra reads:
 
 ```ts
 await recording.index.locate(13.5);
@@ -151,7 +146,7 @@ await recording.index.locate(5);
 
 It's a binary search over the record onsets, which are monotonic, so it costs `O(log recordCount)`
 one-record reads on a probed index. Every onset it reads is memoised, so a second `locate` nearby
-usually costs nothing:
+usually needs no reads:
 
 ```text
 locate(13.5)  →  3 reads   (records 0 and 5 were already memoised by openEdf)
@@ -159,12 +154,12 @@ locate(13.9)  →  0 reads
 ```
 
 `undefined` means the instant is in a gap or outside the recording, never that the lookup failed.
-Monotonicity is verified at every pair the search actually observes. A violation is fatal
-(`TIMELINE_NOT_MONOTONIC`) rather than a plausible record.
+Monotonicity is verified at every pair the search observes. A violation is fatal
+(`TIMELINE_NOT_MONOTONIC`) instead of producing a plausible record.
 
 ## Building the complete index
 
-`buildRecordIndex` reads every record's onset and returns an index that knows the structure:
+`buildRecordIndex` reads every record's onset and returns an index with the full structure:
 
 ```ts
 import { buildRecordIndex } from 'edfcore';
@@ -176,18 +171,19 @@ const index = await buildRecordIndex(recording, {
 index.coverage;  // 'complete'
 ```
 
-This is one of only two functions that read the whole file — `validateRecording` is the other — and it is never called implicitly.
-It reads in bounded chunks (at most about 4 MiB in flight, or less if you lower
-`maxMaterializeBytes`), so memory stays flat whatever the file size. `onProgress` fires once per
-chunk with the number of records finished. Its cost is proportional to the file, which is why it
-takes a progress callback.
+This is one of only two functions that read the whole file (`validateRecording` is the other),
+and edfcore never calls it implicitly. It reads in bounded chunks (at most about 4 MiB in flight,
+or less if you lower `maxMaterializeBytes`), so memory use does not grow with the file.
+`onProgress` fires once per chunk with the number of records finished; the callback is there
+because the cost is proportional to the file.
 
-A file with no annotations signal is not scanned at all: its onsets are arithmetic. `onProgress` is
-still called once, with the traversal complete, so your progress bar finishes.
+A file with no annotations signal is not scanned, because its onsets are arithmetic. `onProgress`
+is still called once, with the traversal complete, so a progress bar still reaches the end.
 
-It returns no diagnostics. An `EdfRecordIndex` is a structural answer, and `validateRecording` from
-`edfcore/validate` is the call that reports on a traversal. It still throws
-`TIMELINE_NOT_MONOTONIC` if record onsets go backwards anywhere in the file.
+`buildRecordIndex` returns no diagnostics: an `EdfRecordIndex` describes structure only, and
+`validateRecording` from `edfcore/validate` is the call that reports on a traversal.
+`buildRecordIndex` still throws `TIMELINE_NOT_MONOTONIC` if record onsets go backwards anywhere in
+the file.
 
 `EdfRecording` is a plain struct, so you use the result by rebuilding one:
 
@@ -215,42 +211,41 @@ A segment is a maximal run of records with no gap inside it. Segments cover ever
 once and are in time order. There's one gap between each adjacent pair, so
 `gaps.length === segments.length - 1` for any file that has records.
 
-The boundary rule is one comparison: a new segment starts wherever
-`onset[r] !== onset[r - 1] + recordDurationTicks`, **in exact ticks**. A float tolerance hides a
-one-sample overlap.
+A new segment starts wherever `onset[r] !== onset[r - 1] + recordDurationTicks`, compared in
+exact ticks, because a float tolerance would hide a one-sample overlap.
 
-Every second here is elapsed recording time, measured from the start of record 0, the same axis
-`chunk.startSeconds` and `readWindow`'s bounds use. A gap's `durationSeconds` is
+All times here are elapsed recording time, measured from the start of record 0, on the same axis
+as `chunk.startSeconds` and `readWindow`'s bounds. A gap's `durationSeconds` is
 `endSeconds - startSeconds`. A negative one means records overlap in time, which is a spacing
 violation the [validation sweep](/docs/diagnostics) reports.
 
 ### An overlap is a negative gap
 
-EDF+D lets a file spread its records out. It never lets a record start before the previous one
-ends — but files do it anyway, and edfcore reports what is there rather than reordering anything.
+EDF+D lets a file spread its records out, but not start a record before the previous one ends.
+Some files do it anyway, and edfcore reports the records as they are, without reordering them.
 
-There is no separate shape for it. `EdfGap.durationSeconds` simply goes **negative**, and the two
-segments it sits between overlap in time:
+An overlap uses the same `EdfGap` shape. Its `durationSeconds` is negative, and the two segments
+it sits between overlap in time:
 
 ```ts
 index.gaps.map((g) => g.durationSeconds);   // [-1, 1]  — the first pair overlaps by a second
 ```
 
-`validateRecording` turns that into `RECORD_ONSET_SPACING_VIOLATION`, naming the segments. Two
-consequences worth knowing:
+`validateRecording` reports it as `RECORD_ONSET_SPACING_VIOLATION`, naming the segments. Two
+consequences:
 
 - Summing `durationSeconds` to get "time lost to gaps" is only right if you expect a negative term.
-- Where two segments cover the same instant there is no single right answer, so `segmentAt` and
-  `sampleAt` return one of them. More than one sample genuinely exists at that time.
+- Where two segments cover the same instant, `segmentAt` and `sampleAt` return one of them, because
+  more than one sample exists at that time.
 
-A probed index cannot see any of this when the gap and the overlap cancel: net drift is then zero,
-the file opens with no diagnostic, and `contiguityOf` answers `'unknown'` — which is the honest
-answer and exactly why `buildRecordIndex` exists.
+A probed index cannot see any of this when a gap and an overlap cancel. Net drift is then zero,
+the file opens with no diagnostic, and `contiguityOf` returns `'unknown'`. To find out, build the
+complete index with `buildRecordIndex`.
 
 ## Reading across a gap
 
 In the fragments below, `located` is the recording rebuilt around the complete index and `signal`
-is the channel you want. `readWindow` returns **one chunk per contiguous run** the window touches:
+is the channel you want. `readWindow` returns one chunk per contiguous run the window touches:
 
 ```ts
 const chunks = await readWindow(located, {
@@ -266,11 +261,10 @@ chunks[1].startSeconds;                     // 13
 chunks[1].precededByGap.durationSeconds;    // 10
 ```
 
-It always returns an array, including on a continuous file, where it always has exactly one
-element.
+It returns an array on a continuous file too, where the array has exactly one element.
 
-There is no gap-fill and no option to enable one. The samples during a gap do not exist. A window
-that falls entirely inside a gap returns an empty array:
+edfcore does not fill gaps, and no option enables it, because there are no samples during a gap. A
+window that falls entirely inside a gap returns an empty array:
 
 ```ts
 await readWindow(located, { startSeconds: 5, durationSeconds: 3, signalIndices: [signal.index] });
@@ -279,17 +273,17 @@ await readWindow(located, { startSeconds: 5, durationSeconds: 3, signalIndices: 
 
 `[]` means "no samples exist in that interval", never that the read failed.
 
-`precededByGap` is the `EdfGap` sitting immediately before a chunk's first record. It's `undefined`
-whenever the index is still `'probed'`, which means nobody has read the onsets in between.
+`precededByGap` is the `EdfGap` immediately before a chunk's first record. It is `undefined`
+whenever the index is still `'probed'`, because the onsets in between have not been read.
 
-Runs are read one after another rather than concurrently, so the request pattern you observe is the
-one `readWindow` issued, in order. Concurrency over a `ByteSource` belongs to the source
-(`httpSource` takes `maxConcurrency`).
+Runs are read one after another, not concurrently, so the requests you observe are the ones
+`readWindow` issued, in order. Concurrency over a `ByteSource` is up to the source (`httpSource`
+takes `maxConcurrency`).
 
 ### `readRecords` across a gap
 
-`readRecords` takes a record range, so it never throws on a gap: you named the records. Note what
-`durationSeconds` then means:
+`readRecords` takes a record range, so a gap never makes it throw: you named the records. Note what
+`durationSeconds` means in that case:
 
 ```ts
 const chunk = await readRecords(located, {
@@ -302,9 +296,10 @@ chunk.durationSeconds;           // 12  — the SPAN, not the time covered
 chunk.signals[0].sampleCount;    // 512 — two records' worth of samples
 ```
 
-Twelve seconds of span, two seconds of data. The samples in that chunk are not a uniform grid, and
-`trimToWindow` assumes one contiguous run. Do not apply it to a chunk that straddles a gap. Use
-`readWindow` when you want time-aligned samples, and `readRecords` when you want specific records.
+The chunk spans twelve seconds and holds two seconds of data. Its samples are not on a uniform
+grid, and `trimToWindow` assumes one contiguous run, so do not apply it to a chunk that straddles
+a gap. Use `readWindow` when you want time-aligned samples and `readRecords` when you want
+specific records.
 
 ## The whole flow
 
@@ -375,10 +370,10 @@ await index.locate(13.5);  // { recordIndex: 3, recordStartSeconds: 13, offsetIn
 await source.close();
 ```
 
-Step 2 is the shape worth copying. Building a complete index over a continuous file is a full
-traversal that tells you what you already knew. Gate it on the two-probe verdict that `openEdf`
-gave you for free, and keep the probed index otherwise. `readWindow` works against a probed index
-on a file whose span and coverage agree.
+Step 2 is the pattern to copy. On a continuous file, building a complete index is a full traversal that tells you
+nothing new. Gate it on the two-probe result that `openEdf` already gave you at no extra cost, and
+keep the probed index otherwise: `readWindow` works against a probed index on a file whose span
+and coverage agree.
 
 ## Where to go next
 
