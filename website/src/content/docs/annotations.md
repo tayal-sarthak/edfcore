@@ -3,15 +3,15 @@ title: Annotations
 description: Read EDF+ events (onsets, durations, text and channel labels) and convert an event time into an exact sample index.
 section: Guides
 order: 4
-lead: EDF+ stores events as text inside a signal, not in a table beside the samples. This page covers how to read them and the two onset conventions every reader chooses between. It also covers the integer arithmetic that turns an event time into a sample index without drifting.
+lead: EDF+ stores events as text inside one of the signals. Read them with readAnnotations, pick one of the two onset conventions, and use integer arithmetic to turn an event time into a sample index without drift.
 ---
 
 ## Where the events live
 
-EDF+ did not add an events table to the format. It added a channel. One signal in the header is
-labelled `EDF Annotations`, or `BDF Annotations` in a BDF+ file. edfcore accepts either label in
-either family, because the label names the channel's *role*. In every data record, that signal's
-block of bytes holds text instead of samples.
+EDF+ adds events to the format as an extra channel. One signal in the header is labelled
+`EDF Annotations`, or `BDF Annotations` in a BDF+ file. edfcore accepts either label in either
+family, because the label names the channel's *role*. In every data record, that signal's block of
+bytes holds text instead of samples.
 
 The text is a Time-stamped Annotations List, a TAL:
 
@@ -39,9 +39,9 @@ region.recordByteOffset;  // 768 — where it begins inside each record
 region.scale;             // undefined — there is nothing to scale
 ```
 
-Parsing is hard-bounded to that region. A TAL with no terminating `0x00` before the region ends is
-discarded rather than continued into the next signal's block. The bytes past the bound are samples,
-and decoding them as text produces annotations that aren't in the file.
+Parsing stops at the end of that region. A TAL with no terminating `0x00` before the region ends is
+discarded, not continued into the next signal's block. Those bytes are samples, and decoding them as
+text would produce annotations that are not in the file.
 
 ## How do I read EDF+ annotations and event times?
 
@@ -71,8 +71,8 @@ for (const event of annotations) {
 await source.close();
 ```
 
-The record range is required and has no default. Annotation regions are interleaved with the
-samples inside each record, so there's no way to read only the events. A full-file scan reads every
+The record range is required and has no default. Annotation regions are interleaved with the samples
+inside each record, so reading the events means reading the records. A full-file scan reads every
 byte of every record:
 
 ```text
@@ -82,9 +82,9 @@ a 200-record file with 632-byte records
 { start: 0, count:  10 }   one read of   6,320 bytes
 ```
 
-A full scan of a twelve-hour study is a full download of it. Spelling
-`{ start: 0, count: recording.header.recordCount }` at the call site keeps that cost visible in
-your own source. See [large files](/docs/large-files) for the read patterns of every other call.
+On a twelve-hour study, a full scan reads or downloads the whole file. Writing
+`{ start: 0, count: recording.header.recordCount }` at the call site keeps that cost visible in your
+code. See [large files](/docs/large-files) for the read patterns of every other call.
 
 One annotation object is produced per non-empty **text run**, not per TAL. A TAL carrying two texts
 at the same timestamp yields two annotations that share an onset and a duration. Empty runs are
@@ -96,43 +96,41 @@ file produce the same array.
 
 ## The timekeeping TAL
 
-EDF+ specification 2.2.1 reserves the **first TAL of the first annotations signal** in every data
-record for timekeeping. It carries that record's own start time relative to the header
-startdate/starttime, no duration, and one empty text:
+EDF+ specification 2.2.1 reserves the first TAL of the first annotations signal in every data record
+for timekeeping. It carries that record's own start time relative to the header startdate/starttime,
+no duration, and one empty text:
 
 ```text
 +13.25 0x14 0x14 0x00
 ```
 
-"First" here is a position, not "the first one that parsed". A record whose slot-0 TAL is malformed
-does not get its second TAL promoted into the timekeeping role.
+"First" means position: if a record's slot-0 TAL is malformed, its second TAL is not promoted into
+the timekeeping role.
 
-edfcore strips it from `annotations`, since it's structure rather than an event, and surfaces it
-separately:
+edfcore removes it from `annotations` and returns it separately:
 
 ```ts
 result.recordOnsetTicks;  // BigInt64Array, one entry per record in the decoded range
 ```
 
-There's always exactly one entry per record, with no holes and no sentinel. A record whose
-timekeeping TAL is missing or unparseable gets the derived onset
-`start + recordIndex * recordDuration`. edfcore also reports a `TIMEKEEPING_TAL_MISSING` diagnostic
-naming that record. This array is the primitive every timeline in edfcore is built from. See
-[discontinuous recordings](/docs/discontinuous).
+There is one entry per record, with no holes and no sentinel values. A record whose timekeeping TAL
+is missing or unparseable gets the derived onset `start + recordIndex * recordDuration`. edfcore
+also reports a `TIMEKEEPING_TAL_MISSING` diagnostic naming that record. This array is the primitive
+every timeline in edfcore is built from. See [discontinuous recordings](/docs/discontinuous).
 
-A plain EDF or BDF has no annotations signal at all, and `readAnnotations` still works on such a
-file. It returns an empty list with no diagnostics. `recordOnsetTicks` is the arithmetic grid
+A plain EDF or BDF file has no annotations signal. `readAnnotations` still works on it and returns
+an empty list with no diagnostics. `recordOnsetTicks` is the arithmetic grid
 `recordIndex * recordDuration`, which is what a record onset means in a file that doesn't store one.
 
 ## Two onset conventions
 
-Every EDF+ reader has to answer one question: an onset written `+13.25` is 13.25 seconds after
-*what*?
+An onset written `+13.25` is 13.25 seconds after a reference point, and EDF+ readers do not agree on
+which one.
 
-The spec's answer (EDF+ 2.2.4) is the header's startdate and starttime. The header start time is
-only accurate to the second, since it's an `hh.mm.ss` field. The true start of record 0 is the
-onset in record 0's own timekeeping TAL, which is allowed to be a sub-second value in `[0, 1)`. The
-two answers differ by that offset. EDFlib, pyEDFlib and MNE all report the second one.
+The spec (EDF+ 2.2.4) measures from the header's startdate and starttime. The header start time is
+only accurate to the second, because it is an `hh.mm.ss` field. The true start of record 0 is the
+onset in record 0's own timekeeping TAL, which may be a sub-second value in `[0, 1)`. The two
+reference points differ by that offset. EDFlib, pyEDFlib and MNE all report from the second one.
 
 edfcore reports both, as two separately named fields:
 
@@ -159,16 +157,16 @@ event.onsetTicksFromFirstRecord;        // 10000000n
 `onsetSecondsFromFirstRecord` is the one that lines up with everything else edfcore reports. `t = 0`
 in this library is the start of record 0. `chunk.startSeconds`, `segment.startSeconds`,
 `gap.durationSeconds` and the bounds you pass to `readWindow` and `trimToWindow` all live on that
-axis. Reach for `onsetSecondsFromHeaderStart` when you're reconciling against a wall clock, a paper
-report, or another tool that quotes the on-disk value.
+axis. Use `onsetSecondsFromHeaderStart` when you compare against a wall clock, a paper report, or
+another tool that quotes the on-disk value.
 
-edfcore exposes two named fields rather than one field plus an option. Picking the wrong convention
-shifts every event in the recording by that sub-second offset: too small to look wrong, large
-enough to move an ERP epoch onto the other side of a stimulus.
+edfcore exposes two named fields instead of one field plus an option. The wrong convention shifts
+every event in the recording by the sub-second offset, which is too small to notice by eye and large
+enough to move an ERP epoch to the other side of a stimulus.
 
 > **Note**
 > When the decoded range does not start at record 0, record 0's start is not in the bytes you asked
-> for. edfcore derives it as `onset(first decoded record) − recordIndex × recordDuration`. That's
+> for. edfcore derives it as `onset(first decoded record) − recordIndex × recordDuration`. That is
 > exact for a contiguous file and wrong by the elapsed gaps for an EDF+D one, so the derived value
 > is used only when it lands inside `[0, 1)`. Otherwise rebasing is switched off and the two fields
 > come back equal. Decode from record 0 whenever you intend to use `onsetSecondsFromFirstRecord`.
@@ -184,25 +182,24 @@ event.onsetTicksFromFirstRecord;   // 10000000n — from the start of record 0
 event.onsetRaw;                    // '+1.25' — the digits exactly as the file wrote them
 ```
 
-Both exact fields exist because both axes are needed. `onsetTicks` is the number the file wrote,
+There are two exact fields because both axes have a use. `onsetTicks` is the number the file wrote,
 which is what you want when reconciling against a wall clock or another system's export.
 `readAnnotations` supplies the rebasing origin from the timeline, so a partial range answers the
 same as a whole-file one. It could not derive that origin on its own: a range that does not contain
 record 0 has to infer it from an observed onset, which only works while the records in between are
 contiguous, and on an EDF+D file the inference lands outside `[0, 1)` and the rebasing switches off.
-Before 0.2.28, `readAnnotations(recording, chunk.records)` — the pairing this page recommends —
+Before 0.2.28, `readAnnotations(recording, chunk.records)` (the pairing this page recommends)
 reported the same event a quarter of a second later than a whole-file decode did. Calling
 `decodeAnnotations` directly on such a range still needs `startOffsetTicks` passed by hand.
 
-`onsetTicksFromFirstRecord` is the axis every read in edfcore uses — `resolveTimeWindow`,
-`readWindow`, `readEnvelope` all put `t = 0` at the start of record 0 — so it is the one to compare
-against a window you have read. It is `onsetSecondsFromFirstRecord` without the float.
+`onsetTicksFromFirstRecord` is on the axis every read in edfcore uses: `resolveTimeWindow`,
+`readWindow` and `readEnvelope` all put `t = 0` at the start of record 0. Compare it against a
+window you have read. It is the tick form of `onsetSecondsFromFirstRecord`.
 
-Onsets are parsed digit by digit into `bigint`. `parseFloat` and `Number()` appear nowhere on that
-path. An onset written `+0.1` and one written `+0.3` are integers by the time you see them.
-Equality, ordering and subtraction follow the digits on disk rather than binary floating-point
-rounding. Sorting, grouping into epochs, and testing whether two markers coincide should all use
-`onsetTicks`:
+Onsets are parsed digit by digit into `bigint`, and neither `parseFloat` nor `Number()` is used on
+that path. Onsets written `+0.1` and `+0.3` reach you as integers, so equality, ordering and
+subtraction follow the digits on disk, not binary floating-point rounding. Use `onsetTicks` for
+sorting, grouping into epochs and testing whether two markers coincide:
 
 ```ts
 const stimulus = annotations.find((a) => a.text === 'stim');
@@ -214,10 +211,10 @@ if (stimulus !== undefined && response !== undefined) {
 }
 ```
 
-Fractional digits beyond the seventh are below tick resolution and are **truncated, never
-rounded**, since a rounded onset names a time that is in no file. For a stimulus marker that's the
-difference between a pre- and a post-stimulus sample. The extra digits still have to be digits:
-`+1.00000000x` fails the grammar and is reported rather than accepted.
+Fractional digits beyond the seventh are below tick resolution and are truncated, not rounded. A
+rounded onset names a time that is in no file, and for a stimulus marker that can be the difference
+between a pre- and a post-stimulus sample. The extra digits must still be digits: `+1.00000000x`
+fails the grammar and is reported, not accepted.
 
 `onsetRaw` keeps the original text, so a round-trip through edfcore never loses precision you had.
 
@@ -232,10 +229,10 @@ event.durationTicks;    // 300000000n | undefined
 event.durationRaw;      // '30' | undefined
 ```
 
-`undefined` is not `0`. An instantaneous marker and an event whose writer omitted the duration are
-the same thing on disk, and edfcore doesn't distinguish them. A duration is never signed. A `0x15`
-followed by something that isn't `1*DIGIT [ "." 1*DIGIT ]` makes the whole TAL malformed, and it's
-skipped with a `TAL_MALFORMED` diagnostic rather than half-read.
+A missing duration is `undefined`, not `0`. On disk, an instantaneous marker and an event whose
+writer omitted the duration look the same, and edfcore does not distinguish them. A duration never
+carries a sign. If a `0x15` is followed by something that isn't `1*DIGIT [ "." 1*DIGIT ]`, the whole
+TAL is malformed: it is skipped with a `TAL_MALFORMED` diagnostic, not partly read.
 
 ## Negative onsets
 
@@ -246,32 +243,32 @@ event.onsetSecondsFromHeaderStart;  // -0.5
 event.onsetTicks;                   // -5000000n
 ```
 
-edfcore reports `NEGATIVE_ANNOTATION_ONSET` for it, at severity `info`. At that severity the file
-is correct and nothing needs fixing. It's emitted once per `readAnnotations` call, not once per
-event.
+edfcore reports `NEGATIVE_ANNOTATION_ONSET` for it at severity `info`, which means the file is
+correct and nothing needs fixing. The diagnostic is emitted once per `readAnnotations` call, not
+once per event.
 
-Any arithmetic on onsets has to handle negatives. `bigint` division truncates toward zero, which
-isn't the same as flooring. Getting that wrong puts a pre-stimulus event one sample later than it
-belongs. The worked example below floors explicitly.
+Arithmetic on onsets has to handle negative values. `bigint` division truncates toward zero, which
+is not flooring for a negative value, and using it unchanged puts a pre-stimulus event one sample
+late. The worked example below floors explicitly.
 
 ## `description@@channel`
 
 EDF+ scopes an event to a channel by suffixing the description with `@@` and the channel's label.
-edfcore splits it for you, at the **last** `@@`, because the channel label is the suffix and a
-description is free to contain anything:
+edfcore splits it at the last `@@`, because the channel label is the suffix and the description may
+contain anything:
 
 ```ts
 event.text;          // 'spike'
 event.channelLabel;  // 'EEG Fpz-Cz'
 ```
 
-A trailing `@@` with nothing after it isn't a channel label, and the text keeps it verbatim.
-`@@Fp1` with nothing before it gives an empty description and the channel, since the run itself is
+A trailing `@@` with nothing after it is not a channel label, and the text keeps it as written.
+`@@Fp1` with nothing before it gives an empty description and the channel, because the run itself is
 not empty.
 
-`channelLabel` is the text the file wrote. It isn't resolved to a signal. The writer may have
-scoped an event to a channel that isn't in this file. Resolve it yourself when you need the signal,
-and be ready for it to fail:
+`channelLabel` is the text from the file and is not resolved to a signal; the writer may have scoped
+an event to a channel that is not in this file. Resolve it yourself when you need the signal, and
+handle the case where nothing matches:
 
 ```ts
 import { findSignals } from 'edfcore';
@@ -281,13 +278,12 @@ const [target] = event.channelLabel === undefined
   : findSignals(recording.header, event.channelLabel);
 ```
 
-`findSignals` returns every match. Real files ship duplicate labels (CHB-MIT has `T8-P8` twice),
-and `getSignal` throws `EdfAmbiguousChannelError` for them rather than picking one.
+`findSignals` returns every match. Some published files repeat a label (CHB-MIT has `T8-P8` twice),
+and `getSignal` throws `EdfAmbiguousChannelError` for them instead of picking one.
 
 ## More than one annotations signal
 
-EDF+ permits several. All of them are read by default, and **only the first one carries
-timekeeping**:
+EDF+ permits several. All of them are read by default, and only the first one carries timekeeping:
 
 ```ts
 recording.header.annotationSignalIndices;  // [1, 2]
@@ -305,13 +301,12 @@ const result = await readAnnotations(
 );
 ```
 
-Leaving out the file's first annotations signal means no timekeeping TAL is read at all. Every
-entry of `result.recordOnsetTicks` then falls back to the nominal grid, and no diagnostic is
-emitted for it. Read them all when you need both the events of a secondary signal and true record
-onsets.
+If you leave out the file's first annotations signal, no timekeeping TAL is read. Every entry of
+`result.recordOnsetTicks` then falls back to the nominal grid, and no diagnostic is emitted for it.
+Read all of them when you need both a secondary signal's events and the true record onsets.
 
-Passing a data signal index throws a plain `RangeError` rather than an `EdfError`, since parsing
-samples as text is a caller's mistake rather than a file's:
+Passing a data signal index throws a plain `RangeError`, not an `EdfError`, because the mistake is
+in the call and not in the file:
 
 ```ts
 await readAnnotations(recording, records, { signalIndices: [0] });
@@ -319,13 +314,12 @@ await readAnnotations(recording, records, { signalIndices: [0] });
 // annotation signals are [1]. Next: pass one of those, or omit signalIndices to read them all.
 ```
 
-An index the file does not have is a different mistake, and it throws `EdfChannelNotFoundError`
-carrying `selector` and `availableLabels`, exactly as every other read that takes a signal index
-does.
+An index the file does not have throws `EdfChannelNotFoundError` carrying `selector` and
+`availableLabels`, as every other read that takes a signal index does.
 
 ## Provenance
 
-Every annotation says where it came from, down to the byte:
+Each annotation records where it was stored, down to the byte:
 
 | field | meaning |
 |---|---|
@@ -339,14 +333,14 @@ Every annotation says where it came from, down to the byte:
 in. Writers usually put an event in the record covering it, but nothing in the format requires
 that, so use the onset for time and `recordIndex` only for provenance.
 
-Between `recordIndex` and `byteOffsetInRecord` you can point a hexdump at the exact bytes:
+With `recordIndex` and `byteOffsetInRecord` you can find the bytes in a hexdump:
 `header.headerByteLength + recordIndex * header.recordByteLength + byteOffsetInRecord`.
 
 ## Text encoding
 
 Annotation text is UTF-8 in EDF+. edfcore decodes it with a strict decoder, so invalid UTF-8 is
-detected rather than replaced with `U+FFFD`. When a run fails, it falls back to ISO-8859-1 and says
-so:
+detected instead of being replaced with `U+FFFD`. A run that fails is decoded as ISO-8859-1, and
+`textEncoding` records the fallback:
 
 ```ts
 event.text;          // 'café'
@@ -364,19 +358,18 @@ the text run is not valid UTF-8 and was decoded as ISO-8859-1 instead. ...
   spec: EDF+ specification 2.2 (the 'EDF Annotations' signal)
 ```
 
-Latin-1 is a guess, and it round-trips every byte to exactly one character. If your writer used a
-different code page, `byteOffsetInRecord` and the diagnostic's `rawBytes` give you the bytes to
-re-decode yourself.
+Latin-1 is a guess, but it maps every byte to one character and back, so no bytes are lost. If your
+writer used a different code page, `byteOffsetInRecord` and the diagnostic's `rawBytes` give you the
+bytes to decode yourself.
 
-Text is exposed verbatim: never trimmed, never case-folded, and a leading byte-order mark is kept
-as a character rather than stripped.
+Text is returned as written. It is not trimmed or case-folded, and a leading byte-order mark is kept
+as a character.
 
 ## From an event onset to a sample index
 
-`Math.round(onset * sampleRateHz)` drifts. `sampleRateHz` is derived, and a file declaring 256
-samples in a 3-second record has a rate of 85.333… Hz that no float holds exactly. The error grows
-with time, and the rate is `undefined` outright when the record duration is zero, which is legal
-EDF.
+`Math.round(onset * sampleRateHz)` drifts. `sampleRateHz` is derived: a file declaring 256 samples
+in a 3-second record has a rate of 85.333… Hz, which no float holds exactly, and the error grows
+with time. When the record duration is zero, which is legal EDF, the rate is `undefined`.
 
 Do it in integers instead. Every quantity below comes from the header as written:
 
@@ -439,26 +432,26 @@ await source.close();
 
 Step by step:
 
-**Step 1 rebases the onset.** `onsetTicks` is measured from the header start time; every other
-second in edfcore is measured from the start of record 0. Subtracting `timeline.startOffsetTicks`
-moves the event onto the same axis as `chunk.startSeconds` and `trimToWindow`'s bounds. Both values
-are exact ticks, so nothing is lost. (`onsetSecondsFromFirstRecord` is this same quantity as a
-float: use it for display, and the ticks for arithmetic.)
+Step 1 rebases the onset. `onsetTicks` is measured from the header start time; every other time in
+edfcore is measured from the start of record 0. Subtracting `timeline.startOffsetTicks` moves the
+event onto the same axis as `chunk.startSeconds` and `trimToWindow`'s bounds. Both values are exact
+ticks, so nothing is lost. (`onsetSecondsFromFirstRecord` is this same quantity as a float: use it
+for display, and the ticks for arithmetic.)
 
-**Step 2 is the whole conversion.** Sample *n* of a signal starts at
+Step 2 does the conversion. Sample *n* of a signal starts at
 `n × recordDuration / samplesPerRecord`, so the sample containing time *t* is
-`floor(t × samplesPerRecord / recordDuration)`. Written in ticks, that's one `bigint` multiply and
-one floored divide, with no sample rate, no division before the comparison and no float bound. The
-floor matters for negative onsets: `bigint` division truncates toward zero, which rounds a
-pre-stimulus event *up*, toward the file start, by one sample.
+`floor(t × samplesPerRecord / recordDuration)`. In ticks, that is one `bigint` multiply and one
+floored divide. It needs no sample rate and no float bound, and nothing is divided before the
+comparison. The floor matters for negative onsets: `bigint` division truncates toward zero, which
+rounds a pre-stimulus event *up*, toward the file start, by one sample.
 
-**Step 3 handles events outside the samples.** A negative index means the event precedes the
-recording, which is normal for pre-stimulus markers. `signal.sampleCount` is
-`samplesPerRecord × recordCount`, so the upper bound catches an event stamped past the end.
+Step 3 handles events outside the samples. A negative index means the event precedes the recording,
+which is normal for pre-stimulus markers. `signal.sampleCount` is `samplesPerRecord × recordCount`,
+so the upper bound catches an event stamped past the end.
 
-**Step 4 turns a sample index into a read.** `sampleIndex` is non-negative by now, so plain `/` and
-`%` on the `bigint` are already a floor. `chunk.signals[0].firstSampleIndex` comes back as
-`recordIndex × samplesPerRecord`, which is the check that the two agree.
+Step 4 turns a sample index into a read. `sampleIndex` is non-negative by now, so plain `/` and `%`
+on the `bigint` already floor. `chunk.signals[0].firstSampleIndex` comes back as
+`recordIndex × samplesPerRecord`, which confirms that the two agree.
 
 Each signal has its own grid. Run the same function with a 128 Hz channel's `samplesPerRecord` and
 you get that channel's index for the same instant. Do not reuse an index computed for another

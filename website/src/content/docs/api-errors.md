@@ -3,13 +3,12 @@ title: Errors and diagnostic codes
 description: The seven error classes and their fields, how to discriminate them without instanceof, and the complete diagnostic code table grouped by disposition.
 section: Reference
 order: 5
-lead: One rule decides which of these you get. edfcore throws when proceeding would mean making up a value, and records a diagnostic on the result when it can proceed without one. There is no third category, and there is no console call anywhere in the package.
+lead: edfcore throws when continuing would mean making up a value, and otherwise records a diagnostic on the result. Nothing in the package writes to the console.
 ---
 
 ## `edfErrorKind`
 
-Every error edfcore throws carries a string `edfErrorKind`, and `isEdfError` is the one spelling of
-the check:
+Every error edfcore throws carries a string `edfErrorKind`. Check for one with `isEdfError`:
 
 ```ts
 import { isEdfError, readWindow } from 'edfcore';
@@ -35,43 +34,44 @@ try {
 `instanceof` compares constructor identity, and constructor identity is per-realm. An error thrown
 inside a worker or an iframe and passed out fails `instanceof EdfFormatError` in the receiving
 context even though it is one. So does an error from a second copy of edfcore that some dependency
-pulled into the tree. A string property survives being passed a reference — which is what the
-second copy and a same-origin iframe you call into directly both are.
+pulled into the tree. A string property survives when the error is passed by reference, which is how
+both the second copy and a same-origin iframe you call into directly receive it.
 
 It does not survive `postMessage`. That is a structured clone, and the algorithm keeps an Error's
 `message`, `stack` and `cause` and drops every own property, so `edfErrorKind`, `code` and
-`diagnostic` all arrive `undefined` and `isEdfError` says false. `name` is no help either: the
+`diagnostic` all arrive `undefined` and `isEdfError` returns false. `name` does not help: the
 algorithm keeps it only for the seven built-in error types, and normalises everything else to
-`'Error'` — so a cloned `EdfFormatError` arrives named `Error`, and the sentence below about
-`error.name` being the concrete class is true on this side of a `postMessage` and not the other. Nothing on the receiving side can
-recover them. A worker that wants the caller to branch has to send the discriminator itself —
+`'Error'`. A cloned `EdfFormatError` therefore arrives named `Error`: `error.name` is the concrete
+class name only on the sending side of a `postMessage`. The receiving side cannot recover these
+fields. A worker that wants the caller to branch has to send the discriminator itself, for example
 `postMessage({ kind: error.edfErrorKind, code: error.code, text: String(error) })`.
 
 > **Note**
 > No cast is needed in any branch. `isEdfError` narrows to `AnyEdfError`, a discriminated union over
 > the seven concrete classes, so `switch (error.edfErrorKind)` reaches `budgetBytes` and `available`
-> directly. Narrowing against the abstract `EdfError` would not: it declares `edfErrorKind` and
-> nothing else, which is exactly why the union exists.
+> directly. Narrowing to the abstract `EdfError` would not, because it declares only `edfErrorKind`.
+> That is what the union is for.
 
 ```ts
 function isEdfError(value: unknown): value is AnyEdfError;
 ```
 
-It tests for an object with a string `edfErrorKind` and nothing else. `AnyEdfError` and `EdfError`
-are both exported: the first is the union you switch over, the second is the abstract base. It's the abstract base every class below extends, and `error.name` is the concrete
-class's name — `'EdfFormatError'` rather than `'Error'` — so a stack trace says which one you got.
+It checks only for an object with a string `edfErrorKind`. `AnyEdfError` and `EdfError` are both
+exported: the first is the union you switch over, and the second is the abstract base every class
+below extends. `error.name` is the concrete class's name (`'EdfFormatError'`, not `'Error'`), so a
+stack trace shows which one you got.
 
-That name is a **string literal**, not `new.target.name`. A minifier rewrites `class
-EdfFormatError` to `class t` and `Function.prototype.name` follows it, so until 0.3.12 any
-consumer bundle built with `esbuild --minify`, rollup + terser or webpack in production mode saw
-`error.name === 't'` — in exactly the browser build where `error.name` is what you branch on.
+That name is a string literal, not `new.target.name`. A minifier rewrites `class EdfFormatError` to
+`class t`, and `Function.prototype.name` follows it. Until 0.3.12, any consumer bundle built with
+`esbuild --minify`, rollup + terser or webpack in production mode saw `error.name === 't'`, and
+browser builds are where code branches on `error.name`.
 
 ```ts
 type EdfErrorKind = 'format' | 'scaling' | 'range' | 'source' | 'budget' | 'channel';
 ```
 
-Six kinds, seven classes: the two channel errors share `'channel'` because a caller recovering from
-"I could not resolve that label" recovers the same way for both.
+There are six kinds and seven classes. The two channel errors share `'channel'`, because a caller
+recovers from an unresolved label the same way for both.
 
 ## The error classes
 
@@ -85,13 +85,13 @@ Six kinds, seven classes: the two channel errors share `'channel'` because a cal
 | `EdfAmbiguousChannelError` | `'channel'` | a label matched more than one signal |
 | `EdfChannelNotFoundError` | `'channel'` | a label or index matched none |
 
-Each carries the context for its own failure, so you never have to parse the message.
+Each class carries the context for its failure as fields, so you do not have to parse the message.
 
-An error that comes from a diagnostic **opens with its code in brackets** — `[SOURCE_TOO_SMALL]
-the header is 4 bytes, ...` — because the code is the first thing you want when the message is the
-only thing you have. `EdfDiagnostic.message` does **not**: `formatDiagnostics` renders the code
-from the field beside it. So prefixing `error.code` yourself when displaying one prints it twice,
-which is exactly what the inspector on this site did until 0.4.185.
+An error that comes from a diagnostic opens with its code in brackets
+(`[SOURCE_TOO_SMALL] the header is 4 bytes, ...`), because when the message is all you have, the
+code is the first thing you need. `EdfDiagnostic.message` does not include the code;
+`formatDiagnostics` renders it from the field beside it. So prefixing `error.code` yourself when
+displaying one prints it twice, which is exactly what the inspector on this site did until 0.4.185.
 
 ### EdfFormatError
 
@@ -139,10 +139,10 @@ construct one yourself.
 
 Thrown by `toPhysical` for a signal whose `scale` is `undefined`. The code is re-derived from the
 signal by applying the same four tests the header applied, in the same order. For those four it
-names the same cause the header recorded. A signal that matches none of them yet still has no scale
-reports `SCALE_UNAVAILABLE` rather than the nearest-looking code — including `buildScale`'s fifth
-refusal, a derived gain that is not a usable float64, which the header records as
-`DEGENERATE_PHYSICAL_RANGE` and which cannot be re-derived from an `EdfSignal` alone.
+names the same cause the header recorded. A signal that matches none of them but still has no scale
+reports `SCALE_UNAVAILABLE` instead of the closest-looking code. That includes `buildScale`'s fifth
+refusal, a derived gain that is not a usable float64: the header records it as
+`DEGENERATE_PHYSICAL_RANGE`, but it cannot be re-derived from an `EdfSignal` alone.
 
 ### EdfRangeError
 
@@ -151,7 +151,8 @@ refusal, a derived gain that is not a usable float64, which the header records a
 | `requested` | `RecordRange` | what you asked for |
 | `available` | `RecordRange` | what the file has, always starting at `0` |
 
-Your bug, not the file's. `readRecordBytes`, `readRecords` and `index.onsetTicks` all throw it.
+It means the call asked for records the file does not have. `readRecordBytes`, `readRecords` and
+`index.onsetTicks` throw it.
 
 ### EdfSourceError
 
@@ -161,10 +162,10 @@ Your bug, not the file's. `readRecordBytes`, `readRecords` and `index.onsetTicks
 | `requestedLength` | `number` | how many bytes were asked for |
 | `receivedLength` | `number \| undefined` | how many arrived, when that is knowable |
 
-The `ByteSource` contract is one sentence: a read resolves with exactly `length` bytes or rejects,
-never padding and never truncating. It's checked on every call, including calls into a source you
-wrote. `receivedLength` is `number | undefined` because a misbehaving source may resolve with
-something that is not a byte array at all.
+The `ByteSource` contract is that a read resolves with exactly `length` bytes or rejects; it does
+not pad or truncate. edfcore checks this on every call, including calls into a source you wrote.
+`receivedLength` is `number | undefined` because a misbehaving source may resolve with something
+that is not a byte array.
 
 `httpSource` uses this class for its own failures too. It throws when no `fetch` implementation is
 available, when a server reports no usable size, on a non-success status, and when a server ignores
@@ -179,9 +180,9 @@ provoked them.
 | `budgetBytes` | `number` | the ceiling in force |
 | `optionName` | `'maxMaterializeBytes'` | the option to raise, as a literal |
 
-The check happens before the allocation is attempted rather than during it. Float64 physical output
-is four times the on-disk size for EDF, so one large call can take down a browser tab. The default
-ceiling is 256 MiB. Decode fewer records per call, reuse an `out` array, or raise the option.
+The check runs before the allocation is attempted. Float64 physical output is four times the on-disk
+size for EDF, so one large call can crash a browser tab. The default ceiling is 256 MiB. To stay
+under it, decode fewer records per call, reuse an `out` array, or raise the option.
 
 ### EdfAmbiguousChannelError and EdfChannelNotFoundError
 
@@ -195,39 +196,38 @@ ceiling is 256 MiB. Decode fewer records per call, reuse an `out` array, or rais
 | `selector` | `string \| number` | the label or index you passed |
 | `availableLabels` | `readonly string[]` | every label in the file, in signal order |
 
-Real files ship duplicate labels: CHB-MIT carries `T8-P8` twice. Returning the first without a word
-is how the wrong channel ends up in a paper. `getSignal` throws and hands you the indices;
-`findSignals` returns them all when that is what you want.
+Some published files repeat a label (CHB-MIT has `T8-P8` twice). Returning the first match would
+pick a channel without telling you, so `getSignal` throws and the error carries the matching
+indices. `findSignals` returns all of them when that is what you want.
 
 > **Note**
 > Not everything edfcore throws is an `EdfError`. Passing an annotations signal to `readRecords`
-> throws a plain `RangeError`, and so does a bad argument shape passed to a primitive. So does
-> asking a probed index to map a time window on a file that has a gap. `isEdfError` returns `false`
-> for all three. An `EdfError` says something about the file; a `RangeError` says something about
-> the call. Aborting through `options.signal` throws an `Error` whose `name` is `'AbortError'`, the
-> property the platform's own consumers branch on.
+> throws a plain `RangeError`, as does passing a badly shaped argument to a primitive or asking a
+> probed index to map a time window on a file that has a gap. `isEdfError` returns `false` for all
+> three. An `EdfError` describes a problem with the file; a `RangeError` describes a problem with
+> the call. Aborting through `options.signal` throws an `Error` whose `name` is `'AbortError'`,
+> which is the property the platform's own consumers check.
 
 ## Dispositions
 
-Every code has exactly one severity and one disposition, both fixed in one file. The disposition is
-what the code *does*; the severity is what it *is*.
+Each code has one severity and one disposition, both fixed in one source file. The disposition says
+what happens when the code fires; the severity classifies the problem.
 
 | disposition | `severity` | behaviour |
 |---|---|---|
 | fatal | `'error'` | throws `EdfFormatError`, whether or not `strict` is set |
 | deferred | `'error'` | recorded; `signal.scale` becomes `undefined` and `toPhysical` throws |
-| warning | `'warning'` | recorded; the file is non-conformant and what you got back is true |
-| info | `'info'` | recorded; the file is correct and the situation surprises people |
+| warning | `'warning'` | recorded; the file is non-conformant but what you got back is correct |
+| info | `'info'` | recorded; the file is correct but the situation often surprises people |
 
-Severity is derived from the code rather than passed in at the reporting site, so one code cannot
-acquire two severities in two places. Under `strict: true` the first would-be diagnostic throws
-instead — except an `info` one, which is exempt and is still collected. So a strict parse of a file
-whose only note is `info` resolves, carrying it.
+Severity is derived from the code, not passed in where the diagnostic is reported, so a code cannot
+end up with two severities in two places. Under `strict: true` the first would-be diagnostic throws
+instead, except an `info` one, which is exempt and still collected. A strict parse of a file whose
+only diagnostic is `info` therefore resolves and carries it.
 
 ## Always fatal
 
-Nine codes. Each names something the file does not supply, so these throw whether or not `strict`
-is set.
+Nine codes throw whether or not `strict` is set. Each names something the file does not supply.
 
 | code | what it means | what to do |
 |---|---|---|
@@ -241,35 +241,34 @@ is set.
 | `TIMELINE_NOT_MONOTONIC` | record onsets went backwards | every time-based answer would be wrong; read by record index with `readRecords`, or repair the timekeeping TALs |
 | `RECORDING_SPAN_UNREPRESENTABLE` | `recordCount * recordDuration` exceeds the signed 64-bit tick range | onsets are stored as 100 ns ticks, so the later records have no representable start; the record duration field is wrong |
 
-`TIMELINE_NOT_MONOTONIC` is the one that fires late, and only where a violating pair is actually
-observed. `openEdf` sees the two probes; `locate` sees the pairs its binary search touches;
-`readRecords` sees the records in the chunk; `buildRecordIndex` and `validateRecording` see every
-pair in the file. A file whose only violation sits between the two probes opens fine and throws
-when you read across it.
+`TIMELINE_NOT_MONOTONIC` can fire late, because it fires only where a violating pair is observed.
+`openEdf` sees the two probes; `locate` sees the pairs its binary search touches; `readRecords` sees
+the records in the chunk; `buildRecordIndex` and `validateRecording` see every pair in the file. A
+file whose only violation sits between the two probes opens without error and throws when you read
+across it.
 
 ## Deferred-fatal
 
-Five codes. The header parses, the file is readable, and one signal has no defined conversion to
-physical units. Their severity is `error`, and they do not throw at parse time.
+Five codes have severity `error` but do not throw at parse time. The header parses and the file is
+readable, but one signal has no defined conversion to physical units.
 
 | code | what it means | what to do |
 |---|---|---|
 | `DEGENERATE_DIGITAL_RANGE` | `digitalMinimum === digitalMaximum`, so the gain is a division by zero | use `decodeDigital` on that signal; the other signals are unaffected |
 | `DEGENERATE_PHYSICAL_RANGE` | `physicalMinimum === physicalMaximum`, so every sample maps to one value | as above |
-| `INVERTED_DIGITAL_RANGE` | `digitalMinimum > digitalMaximum`, which has no sanctioned meaning | as above; edfcore will not guess which one the writer meant |
+| `INVERTED_DIGITAL_RANGE` | `digitalMinimum > digitalMaximum`, which has no sanctioned meaning | as above; nothing in the file says which bound the writer meant |
 | `LOG_TRANSFORMED_CHANNEL` | the physical dimension is exactly `Filtered`, so values are log-compressed | the linear formula would be wrong by orders of magnitude; apply the log transform yourself over `decodeDigital` output |
 | `SCALE_UNAVAILABLE` | none of the four above applies and there is still no scale — including the annotations channel, whose fields describe TAL text rather than measurements | `toPhysical` names which case it is; for the annotations channel call `readAnnotations` |
 
-The failure lands on the exact call that cannot be answered. `signal.scale` is
-`EdfScale | undefined`, so the compiler makes you check before reading the gain, though
-`toPhysical` itself accepts any `EdfSignal` and throws at runtime. See
-[physical values](/docs/physical-values) for the whole story.
+Only the call that cannot be answered throws. `signal.scale` is `EdfScale | undefined`, so the
+compiler makes you check before reading the gain, though `toPhysical` itself accepts any `EdfSignal`
+and throws at runtime. See [physical values](/docs/physical-values) for details.
 
 ## Warnings
 
-Twenty-nine codes. The file stays readable and what edfcore returns about it is true. Two further
-names appear in the tables below and carry no disposition, because nothing emits them — see the
-note under **I/O**.
+Twenty-nine codes leave the file readable, and what edfcore returns about it is correct. Two more
+names appear in the tables below with no disposition, because nothing emits them; see the note under
+I/O.
 
 ### Header structure
 
@@ -300,7 +299,7 @@ note under **I/O**.
 | code | what it means | what to do |
 |---|---|---|
 | `DUPLICATE_SIGNAL_LABEL` | two or more signals share a label | `getSignal` by label throws `EdfAmbiguousChannelError`; use `findSignals`, or select by index |
-| `DIGITAL_RANGE_EXCEEDS_FORMAT` | the declared digital range exceeds what the sample width can represent | the range is used for scaling exactly as written — edfcore never clamps — so expect physical values that extrapolate beyond the declared physical range |
+| `DIGITAL_RANGE_EXCEEDS_FORMAT` | the declared digital range exceeds what the sample width can represent | the range is used for scaling exactly as written (edfcore never clamps), so expect physical values that extrapolate beyond the declared physical range |
 | `ZERO_SAMPLES_PER_RECORD` | a signal declares 0 samples per record | the signal is still exposed with `sampleCount` 0 and a zero-length block; the other signals' offsets skip it exactly |
 | `ZERO_RECORD_DURATION` | the record duration is 0 | legal in EDF+ for an annotations-only recording; `sampleRateHz` is `undefined` for every signal, so index by `samplesPerRecord` and never divide by the duration |
 | `ANNOTATION_SIGNAL_HEADER_NONCONFORMANT` | an annotation signal's header fields deviate from the EDF+ requirements | the annotations are read anyway; the header block of an annotations channel describes a text region, not measurements |
@@ -310,7 +309,7 @@ note under **I/O**.
 
 | code | what it means | what to do |
 |---|---|---|
-| `TIMEKEEPING_TAL_MISSING` | a data record carries no timekeeping TAL | that record's onset was derived as `start + recordIndex * duration`; the diagnostic names the record, so the derivation is never invisible |
+| `TIMEKEEPING_TAL_MISSING` | a data record carries no timekeeping TAL | that record's onset was derived as `start + recordIndex * duration`; the diagnostic names the record, so you can see which onsets were derived |
 | `TIMEKEEPING_TAL_NONCONFORMANT` | the timekeeping TAL deviates, typically the widespread `+t 0x14 0x00` shorthand | the onset was used as the record's start and the file was kept; reported once per call, not once per record |
 | `START_OFFSET_OUT_OF_RANGE` | record 0's sub-second start offset fell outside [0, 1) | the value was used as written; compare it with the header `starttime`, because a writer that encodes the start time twice produces exactly this |
 | `TAL_MALFORMED` | a TAL did not match the grammar | that TAL is skipped and the rest of the region and the file are kept; hexdump at the reported offset |
@@ -335,14 +334,14 @@ note under **I/O**.
 > **Note**
 > Those last two are in the vocabulary but are not emitted as diagnostics by the 0.1 release.
 > `HTTP_RANGE_IGNORED` is named inside the message of the `EdfSourceError` that `httpSource` throws
-> when a server ignores the `Range` header. With `allowFullDownload: true` the download proceeds
-> and nothing is reported. `SOURCE_SHORT_READ_RECOVERED` has no emitting call site at all: there is
-> no retry, and a short read throws `EdfSourceError` instead. Do not write a handler that waits for
+> when a server ignores the `Range` header. With `allowFullDownload: true` the download proceeds and
+> nothing is reported. `SOURCE_SHORT_READ_RECOVERED` has no emitting call site: edfcore does not
+> retry, and a short read throws `EdfSourceError` instead. Do not write a handler that waits for
 > either code.
 
 ## Info
 
-Three codes. The file is correct; the note exists because the situation surprises people.
+Three codes describe a correct file in a situation that often surprises people.
 
 | code | what it means | what to do |
 |---|---|---|
@@ -357,12 +356,12 @@ type EdfKnownDiagnosticCode = 'NOT_AN_EDF_FILE' | 'SOURCE_TOO_SMALL' | /* ... */
 type EdfDiagnosticCode = EdfKnownDiagnosticCode | (string & {});
 ```
 
-`EdfDiagnosticCode` is open. Known codes autocomplete, and a `default` branch in your `switch`
-stays mandatory. A code added in a later minor release can't break exhaustive handling, so the
-vocabulary can grow without a major version. **An unrecognised code is treated as a warning**, so
-an unknown note never escalates into an error.
+`EdfDiagnosticCode` is an open union. Known codes autocomplete, and your `switch` still needs a
+`default` branch. A code added in a later minor release cannot break exhaustive handling, so the
+vocabulary can grow without a major version. An unrecognised code is treated as a warning, so an
+unknown code never escalates into an error.
 
-Codes outside the core vocabulary already exist, and none of them can ever be fatal:
+Some codes outside the core vocabulary already exist. None of them can be fatal:
 
 | code | emitted by | what it means |
 |---|---|---|
@@ -376,8 +375,8 @@ Codes outside the core vocabulary already exist, and none of them can ever be fa
 
 ## Diagnostics are values
 
-A diagnostic is a plain object sitting on whatever produced it, never a log line. Every field of
-`EdfDiagnostic` is documented in [types](/docs/api-types). The arrays are:
+A diagnostic is a plain object attached to whatever produced it; edfcore does not log it. Every
+field of `EdfDiagnostic` is documented in [types](/docs/api-types). The arrays are:
 
 ```ts
 recording.header.diagnostics;    // header parsing
@@ -388,14 +387,15 @@ inspection.diagnostics;          // inspectEdf
 report.diagnostics;              // validateRecording, from edfcore/validate
 ```
 
-Each is frozen when it's attached, so a result you're holding cannot grow later.
-`formatDiagnostics` renders any of them for a human, deterministically enough to snapshot in a test.
+Each array is frozen when it is attached, so a result you hold cannot grow later.
+`formatDiagnostics` renders any of them as text, and its output is deterministic enough to snapshot
+in a test.
 
-Diagnostic volume is bounded by one test: does another occurrence of this code carry information
-available nowhere else? `TIMEKEEPING_TAL_MISSING` names a record whose onset had to be derived, so
-it's reported per record. `NEGATIVE_ANNOTATION_ONSET` is a property of the writer, so it's reported
-once per call. Defects inside a single annotation region are deduplicated and carry an occurrence
-count, because a corrupt region can hold thousands of malformed TALs.
+A code is repeated only when each occurrence carries information the others do not.
+`TIMEKEEPING_TAL_MISSING` names a record whose onset had to be derived, so it is reported per
+record. `NEGATIVE_ANNOTATION_ONSET` is a property of the writer, so it is reported once per call.
+Defects inside a single annotation region are deduplicated and carry an occurrence count, because a
+corrupt region can hold thousands of malformed TALs.
 
 ## Where to go next
 
