@@ -3,7 +3,7 @@ title: Physical values
 description: Convert digital sample counts into the signal's own units with toPhysical, and handle the signals that have no usable scale.
 section: "Guides"
 order: 2
-lead: A chunk hands you the integers the file stores. Turning those into microvolts is a separate call, because the conversion can fail. This page covers the scale, the three unit fields, and the conditions that leave a signal without a gain.
+lead: A chunk gives you the integers the file stores. Converting them to microvolts is a separate call, because the conversion can fail.
 ---
 
 ## `toPhysical`
@@ -24,8 +24,8 @@ const [chunk] = await readWindow(recording, {
 const microvolts = toPhysical(fp1, chunk.signals[0].digital);
 ```
 
-There's no `{ physical: true }` option and no fused "read as physical" call. Conversion throws
-for reasons the read cannot, so the two stay separate.
+edfcore has no `{ physical: true }` option and no combined "read as physical" call, because
+conversion can throw for reasons a read cannot.
 
 `toPhysical` takes any `ArrayLike<number>`, so it works on a trimmed chunk signal, on a raw
 `decodeDigital` result, or on a plain array.
@@ -50,15 +50,14 @@ fp1.scale;  // { bitValue: 0.015259021896696421, offset: 0.5 }
 
 ### Verified against pyEDFlib
 
-Since 0.2.34 this is a measured claim rather than an argument. `scripts/golden/generate.py` writes
-EDF and BDF fixtures with pyEDFlib's own writer, reads them back with pyEDFlib, and records every
-physical sample as its exact IEEE-754 bit pattern; the test compares edfcore's output with
-`Object.is`, so a one-ULP difference is a failure. Nothing in the golden files was produced by
-edfcore.
+Since 0.2.34 a test has checked this against pyEDFlib. `scripts/golden/generate.py` writes EDF and
+BDF fixtures with pyEDFlib's own writer, reads them back with pyEDFlib, and records every physical
+sample as its exact IEEE-754 bit pattern; the test compares edfcore's output with `Object.is`, so a
+one-ULP difference is a failure. edfcore produced none of the golden files.
 
 Substituting the numerically better textbook expression fails it on 140 of 256 samples of the
-symmetric fixture — for example `-492.15686274509807` where pyEDFlib says `-492.156862745098`.
-That is the whole reason the EDFlib form is pinned, and it is now the reason a test gives.
+symmetric fixture (for example `-492.15686274509807` where pyEDFlib says `-492.156862745098`). That
+difference is why the EDFlib form is pinned, and the test now enforces it.
 
 Three harnesses, and they do not all claim the same strength:
 
@@ -69,13 +68,12 @@ Three harnesses, and they do not all claim the same strength:
 | MNE | edfcore agrees | 1e-12 relative, **not** bit-exact |
 
 The MNE bound is weaker on purpose. MNE returns SI units, so a microvolt channel arrives divided by
-1e6 and that division is lossy — the two cannot be bit-identical, and claiming otherwise would be
-claiming something false.
+1e6 and that division is lossy, so the two cannot be bit-identical.
 
 The cases cover a symmetric range, an asymmetric one, 24-bit BDF, a negative amplifier gain, and
-the coarsest and finest gains an 8-byte field can express. The negative-gain case is additionally
-asserted against the file's own declaration — physical values must fall as digital values rise —
-because a value comparison alone cannot catch a field swap that pyEDFlib made too.
+the coarsest and finest gains an 8-byte field can express. The negative-gain case is also checked
+against the file's own declaration (physical values must fall as digital values rise), because a
+value comparison alone cannot catch a field swap that pyEDFlib made too.
 
 See [`scripts/golden/README.md`](https://github.com/tayal-sarthak/edfcore/blob/main/scripts/golden/README.md)
 to regenerate them.
@@ -84,7 +82,7 @@ to regenerate them.
 
 The form above is EDFlib's, kept verbatim, so edfcore's float64 output can be compared bit for
 bit against pyEDFlib and EDFlib rather than approximately. The textbook expression
-`physicalMinimum + (digital - digitalMinimum) * gain` is numerically *better* (fewer operations
+`physicalMinimum + (digital - digitalMinimum) * gain` is numerically better (fewer operations
 away from the endpoints, less cancellation). edfcore does not use it.
 
 For the range below the two forms agree at the endpoints and disagree in the last place
@@ -102,33 +100,33 @@ elsewhere:
 
 > **Note**
 > Agreeing at the endpoints is a property of *this* range, not of the EDFlib form. On many
-> declarations it lands slightly off the declared bound instead — a signal declaring `1`..`1000`
-> over `0`..`4095` converts its digital minimum to `1.000000000000092`, and one declaring
-> `-500`..`-1` over the full 16-bit range converts its maximum to `-1.000000000000027`.
+> declarations the form lands slightly off the declared bound instead. A signal declaring
+> `1`..`1000` over `0`..`4095` converts its digital minimum to `1.000000000000092`, and one
+> declaring `-500`..`-1` over the full 16-bit range converts its maximum to `-1.000000000000027`.
 > `tests/property/scaling.test.ts` searches for the worst and measures it in the same unit as the
-> rest of this page: about **2e-5 of one quantisation step**, reached when the two physical bounds
+> rest of this page: about 2e-5 of one quantisation step, reached when the two physical bounds
 > sit far from zero with a narrow span between them, because `physicalMaximum / bitValue -
-> digitalMaximum` then cancels badly. Far below the smallest difference an amplifier can express,
-> and not zero.
+> digitalMaximum` then cancels badly. That is far below the smallest difference an amplifier can
+> express, but it is not zero.
 >
 > The textbook form returns the declared bound exactly at both ends by construction, which is one
-> of the ways it is numerically better and is not a reason to switch: bit-parity with pyEDFlib is.
+> of the ways it is numerically better. edfcore keeps the EDFlib form anyway, for bit-parity with
+> pyEDFlib.
 >
-> So do not derive an axis from `toPhysical` at the extremes. `physicalRangeOf(signal)` reads the
+> Do not derive an axis from `toPhysical` at the extremes. `physicalRangeOf(signal)` reads the
 > declared fields and is exact, which is what it is for.
 
 For this range the two forms produce a different float64 for 37,144 of the 65,536 possible
 sample values (57 % of them). The largest disagreement is 8.5e-14 µV, which is 5.6e-12 of one
 quantisation step. That's about eleven orders of magnitude below the smallest difference the
 amplifier can express, so it's invisible in any measurement. It is visible in a golden-value
-comparison, so a drift in the expression fails the comparison rather than rounding itself into
-agreement.
+comparison, so any drift in the expression fails that comparison.
 
 > **Note**
-> The cross-implementation harness exists as of 0.2.34-0.2.48, which is what makes "bit-identical
-> to pyEDFlib" a measured claim rather than a design intent — see the paragraph forty lines above.
-> Descriptions of EDFlib's behaviour elsewhere on this page that are NOT covered by that harness
-> still come from edfcore's design notes rather than from a comparison run in this repository.
+> The cross-implementation harness exists as of 0.2.34-0.2.48, so "bit-identical to pyEDFlib" is
+> measured (see "Verified against pyEDFlib" above). Descriptions of EDFlib's behaviour elsewhere on
+> this page that the harness does not cover come from edfcore's design notes, not from a
+> comparison run in this repository.
 
 ### Float64, always
 
@@ -141,8 +139,8 @@ If you need float32 for a GPU buffer, convert at the boundary where you can see 
 
 ## Units
 
-edfcore does not normalise units. It never turns microvolts into volts, millimetres of mercury
-into pascals, or anything else. Three fields describe the unit:
+edfcore does not convert units. It never turns microvolts into volts or millimetres of mercury
+into pascals. Three fields describe the unit:
 
 | field | value for a `µV` channel | what it is |
 |---|---|---|
@@ -150,13 +148,13 @@ into pascals, or anything else. Three fields describe the unit:
 | `signal.physicalDimension` | `"µV"` | the same text with the EDF padding removed, nothing else changed |
 | `signal.unit` | `"uV"` | normalised for comparison: every encoding of micro becomes `u` |
 
-Display `physicalDimension`. Compare against `unit`. Micro has several spellings that all mean
+Display `physicalDimension` and compare against `unit`. Micro has several spellings that all mean
 the same thing (U+00B5 MICRO SIGN, U+03BC GREEK SMALL LETTER MU, and a raw `0xB5` header byte).
 Latin-1 decodes that byte to the first of them. A reader that string-compares against `'uV'`
 alone will reject files it should accept. `unit` collapses all of them to `u` and changes nothing
-else: case stays meaningful, `mV` is not `MV`, and no unit is ever rewritten into another.
+else: case stays meaningful, `mV` is not `MV`, and no unit is converted into another.
 
-Converting is your call, and it's one line:
+Converting is up to you, and it takes one line:
 
 ```ts
 const microvolts = toPhysical(fp1, chunk.signals[0].digital);
@@ -167,8 +165,8 @@ if (fp1.unit !== 'uV') {
 const volts = Float64Array.from(microvolts, (v) => v * 1e-6);
 ```
 
-Note the check. The factor you write is only correct if the unit is what you assumed, so assert
-it on any file you didn't produce.
+The factor you write is only correct if the unit is what you assumed, so check the unit on any file
+you didn't produce.
 
 ## Negative gain
 
@@ -184,9 +182,9 @@ toPhysical(inverted, new Int32Array([-32768, 0, 32767]));
 // Float64Array [ 500, -0.007629510948348211, -500 ]
 ```
 
-edfcore never swaps the two fields. Swapping them flips the polarity of every sample in the
-channel. A polarity-flipped EEG is a clinically wrong result that looks completely normal: the
-traces still have the right amplitude, the right frequency content and the right artifacts.
+edfcore never swaps the two fields. Swapping them flips the polarity of every sample in the channel.
+A polarity-flipped EEG is clinically wrong and looks normal: the traces keep their amplitude,
+frequency content and artifacts.
 
 `header.diagnostics` carries an `INVERTED_PHYSICAL_RANGE` entry at `info` severity naming the
 signal, the raw bytes, the byte offset, and the spec clause. On a one-signal file it reads:
@@ -200,9 +198,9 @@ the two, because a silent polarity flip is a clinically wrong result that looks 
 
 ### The declared range, in order
 
-`physicalMinimum` is not the smaller of the two, and a viewer that reads the two fields in field
-order gets an inverted y-axis on exactly the channels whose trace is also inverted — two errors
-that cancel on screen while both are wrong.
+`physicalMinimum` is not the smaller of the two. A viewer that reads the two fields in field order
+gets an inverted y-axis on the channels whose trace is also inverted, and the two errors cancel on
+screen while both are wrong.
 
 ```ts
 import { physicalRangeOf } from 'edfcore';
@@ -210,10 +208,10 @@ import { physicalRangeOf } from 'edfcore';
 physicalRangeOf(inverted);   // { low: -500, high: 500 }
 ```
 
-This is the DECLARED envelope, not the observed one. Samples outside it exist — that is what
-`outOfDigitalRangeCount` counts — and this function reads no samples. It is what a fixed axis or a
-gain control should be built from. A bound that is not finite throws a `RangeError` rather than
-returning a `NaN` axis that draws nothing and reports no error.
+This is the declared envelope, not the observed one. Samples outside it exist
+(`outOfDigitalRangeCount` counts them), and this function reads no samples. Build a fixed axis or a
+gain control from it. A bound that is not finite throws a `RangeError` instead of returning a `NaN`
+axis that draws nothing and reports no error.
 
 ## Signals with no scale
 
@@ -236,7 +234,7 @@ The first is the most common header defect in practice. EDFlib substitutes a gai
 returns ADC counts labelled as microvolts. edfcore sets `scale` to `undefined`.
 
 `INVERTED_DIGITAL_RANGE` throws where `INVERTED_PHYSICAL_RANGE` is accepted. An inverted physical
-range has a documented meaning; an inverted digital range does not. Nothing in the file says
+range has a documented meaning; an inverted digital range does not. The file gives no way to tell
 whether the writer swapped two fields or inverted the samples.
 
 `LOG_TRANSFORMED_CHANNEL` follows the EDF `edffloat` convention, where a physical dimension of
@@ -246,27 +244,28 @@ exactly `Filtered` marks a logarithmically transformed channel. edfcore detects 
 Each condition also appears in `header.diagnostics` at parse time, at `error` severity, with the
 byte offset and the raw field text. You can report the problem before anyone calls `toPhysical`.
 
-The **annotations channel** is the exception, and deliberately: `buildScale` is never run over it,
-because its physical and digital fields describe nothing a caller may use and checking them would
-report a defect about a number nobody may read. So it has no `scale` and no diagnostic. Calling
-`toPhysical` on it throws `SCALE_UNAVAILABLE` saying so — that its bytes are EDF+ TAL text rather
-than measurements — and points at `readAnnotations`. Until 0.3.22 it re-derived a cause from those
-unused fields instead: a channel declaring `0`/`0` was refused with `DEGENERATE_PHYSICAL_RANGE`
-asserting a header defect, and the conventional `-1`/`1` one was told "the header recorded the
-reason", both sending the reader to a `header.diagnostics` entry that does not exist.
+The annotations channel is a deliberate exception: `buildScale` is never run over it, because its
+physical and digital fields describe nothing a caller may use, and checking them would report a
+defect in a number nobody may read. It therefore has no `scale` and no diagnostic. Calling
+`toPhysical` on it throws `SCALE_UNAVAILABLE` with a message stating that its bytes are EDF+ TAL
+text rather than measurements, and pointing at `readAnnotations`. Until 0.3.22 it re-derived a cause
+from those unused fields instead: a channel declaring `0`/`0` was rejected with
+`DEGENERATE_PHYSICAL_RANGE`, claiming a header defect, and the conventional `-1`/`1` one got "the
+header recorded the reason". Both sent the reader to a `header.diagnostics` entry that does not
+exist.
 
 The last condition is the rare one, and the only one that needs arithmetic rather than a
 comparison of two fields: an 8-byte field can write an exponent, so a physical range of
 `-9.9E307`..`9.9E307` over `-32768`..`32767` is four finite numbers whose `bitValue` is
-`Infinity`. Every converted sample would be `NaN` or infinite, which is a fabricated gain by
-another name, so it is refused exactly as the four above are.
+`Infinity`. Every converted sample would be `NaN` or infinite, which amounts to an invented gain,
+so it is handled the same way as the four above.
 
 > **Note**
 > Until 0.4.509 that fifth condition was reported as `DEGENERATE_PHYSICAL_RANGE` on the header but
 > thrown by `toPhysical` as `SCALE_UNAVAILABLE`, whose text reads "the header recorded the reason
 > rather than the signal". A caller who caught the error and went looking through
-> `header.diagnostics` for `SCALE_UNAVAILABLE` found no such entry — it was there under the other
-> code. `toPhysical` re-derives this one from the same four fields now, so both sides name
+> `header.diagnostics` for `SCALE_UNAVAILABLE` found no such entry, because it was recorded under
+> the other code. `toPhysical` now re-derives this one from the same four fields, so both name
 > `DEGENERATE_PHYSICAL_RANGE`.
 
 ### Digital data still works
@@ -294,9 +293,8 @@ try {
 }
 ```
 
-Use `isEdfError` plus `edfErrorKind` rather than `instanceof`. `instanceof` is false across a
-realm boundary (an iframe, a worker, two copies of the package in one dependency tree). It stops
-working the day someone adds a web worker.
+Use `isEdfError` with `edfErrorKind` rather than `instanceof`, which is false across a realm
+boundary (an iframe, a worker, two copies of the package in one dependency tree).
 
 The thrown message names the signal, the reason, every raw field as written, the spec clause, and
 what to do next:
@@ -313,7 +311,7 @@ this signal; edfcore will not invent a gain.
 ## Out-of-range samples
 
 A file can contain samples outside the digital range its own header declares. edfcore decodes
-them as they are and converts them as they are. It never clamps on read.
+and converts them unchanged. It never clamps on read.
 
 The count is taken in the same pass that decodes:
 
@@ -331,14 +329,14 @@ chunk.signals[0].digital;                 // Int32Array [ -500, -50, 50, 500 ]
 chunk.signals[0].outOfDigitalRangeCount;  // 2
 ```
 
-A non-zero count means **the declared range is wrong, not that the samples are**. The samples are
-what the amplifier wrote. The header field is a claim about them that has turned out to be false,
-so the count is the cue to go and look at the header.
+A non-zero count means the declared range is wrong, not that the samples are. The samples are what
+the amplifier wrote; the header field is a claim about them that turned out to be false, so a
+non-zero count is a reason to inspect the header.
 
 For the whole file rather than one window's tally,
 `validateRecording(recording, { scanSamples: true })` from `edfcore/validate` fills
 `report.signalStats` with the observed digital minimum and maximum per signal. That call reads
-every record. No window read does it for you.
+every record; no window read collects these figures.
 
 The comparison uses `min` and `max` of the two declared bounds rather than the pair as written.
 A file with an inverted digital range therefore does not report every sample as out of range.
@@ -357,7 +355,7 @@ clamped;                       // Int32Array [ -100, -50, 50, 100 ]
 toPhysical(narrow, clamped);   // now matches the clamping reader
 ```
 
-Nothing on the read path calls it. It clamps to `[min(digMin, digMax), max(digMin, digMax)]`
+The read path never calls it. It clamps to `[min(digMin, digMax), max(digMin, digMax)]`
 rather than to `[digMin, digMax]`. On an inverted declaration the naive bounds are an empty
 interval that collapses every sample onto a single value. Like the other allocating primitives,
 it takes an `out` array for reuse.

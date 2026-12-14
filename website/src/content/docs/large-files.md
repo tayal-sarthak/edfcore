@@ -3,13 +3,13 @@ title: Large files
 description: What every call costs in reads and bytes, and how the allocation budget and the optional cache behave on multi-hour recordings.
 section: "Guides"
 order: 3
-lead: A sleep study is hours long and hundreds of megabytes. Reading ten seconds out of it costs ten seconds' worth of bytes, and this page shows how to measure that for yourself.
+lead: A sleep study is hours long and hundreds of megabytes. Reading ten seconds out of it costs ten seconds' worth of bytes.
 ---
 
 ## The cost of opening a file
 
 `openEdf` parses the header and, on EDF+ and BDF+, probes two records for their timekeeping
-onsets. That is the entire cost, whatever the file size.
+onsets. The cost does not grow with the file size.
 
 | file | reads at open | bytes at open |
 |---|---|---|
@@ -18,18 +18,18 @@ onsets. That is the entire cost, whatever the file size.
 | EDF+ or BDF+ with one record | 3 | header, plus that record |
 | a file with zero records | 2 | header only |
 
-The header is two reads and never more: 256 bytes to learn the signal count, then the remaining
+The header always takes two reads: 256 bytes to learn the signal count, then the remaining
 `256 * signalCount` as a single range. It is never one read per signal block, a pattern that costs
 64 requests over HTTP on a 64-signal file. The size read is always the computed `256 * (ns + 1)`,
 not the byte-length field the header declares, which files get wrong.
 
-The two extra reads on EDF+ are records 0 and *n*−1. They detect any net drift of the timeline for
-two reads instead of a traversal. They are not a proof of contiguity:
-`recording.index.coverage` stays `'probed'`, and `index.segments` and `index.gaps` stay
-`undefined` until something checks.
+The two extra reads on EDF+ are records 0 and *n*−1. They detect any net drift of the timeline at
+the cost of two reads rather than a traversal. They do not prove contiguity:
+`recording.index.coverage` stays `'probed'`, and `index.segments` and `index.gaps` stay `undefined`
+until something checks.
 
-A plain EDF or BDF is probed zero times. Without an annotation signal there are no per-record
-onsets stored on disk at all, so record *r* starts at `r * recordDuration` by definition.
+A plain EDF or BDF is probed zero times. Without an annotation signal, no per-record onsets are
+stored on disk, so record *r* starts at `r * recordDuration` by definition.
 
 Measured on a 29,925,760-byte EDF+C (8 channels at 256 Hz, 7,200 one-second records, 4,156-byte
 records):
@@ -44,10 +44,10 @@ total: 10,872 bytes = 0.036 % of the file
 
 ## How do I read part of a large EDF file without loading all of it?
 
-After the header, every read edfcore issues is one contiguous range covering **all** signals over
-a range of records. `readWindow` resolves the window to record ranges and issues one read per
-contiguous run. `readRecords` issues exactly one. A zero-record range issues none at all, since a
-zero-length HTTP range is not expressible.
+After the header, every read edfcore issues is one contiguous range covering all signals over a
+range of records. `readWindow` resolves the window to record ranges and issues one read per
+contiguous run. `readRecords` issues one. A zero-record range issues none, since a zero-length HTTP
+range cannot be expressed.
 
 ### Measure it yourself
 
@@ -70,7 +70,7 @@ function spy(inner: ByteSource) {
 }
 ```
 
-Wrap your real source in it and read a window:
+Wrap your source in it and read a window:
 
 ```ts
 import { openEdf, readWindow } from 'edfcore';
@@ -100,9 +100,9 @@ On an eight-hour, 30-channel, 256 Hz EDF (28,800 one-second records, 15,360 byte
 [ { offset: 221191936, length: 153600 } ]  153600
 ```
 
-One read. 153,600 bytes out of 442,375,936, which is 0.035 % of the file. The highest byte the
-read touches is 221,345,535, and the file's last byte is 442,375,935. The far end of the recording
-is never addressed at all. Opening the file first cost 7,936 bytes, or 0.0018 %.
+That is one read: 153,600 bytes out of 442,375,936, which is 0.035 % of the file. The highest byte
+the read touches is 221,345,535, and the file's last byte is 442,375,935. The far end of the
+recording is never addressed at all. Opening the file first cost 7,936 bytes, or 0.0018 %.
 
 The window's position does not change the price: ten seconds at the end costs the same one read
 as ten seconds at the start.
@@ -116,10 +116,10 @@ Ask for `signalIndices: [0]` over that same window and the read is byte-for-byte
 ```
 
 EDF interleaves every channel inside each record, so one channel's samples are a stripe repeated
-every 15,360 bytes. No byte range holds them and nothing else. The alternative is one small read
-per record to collect the stripes: for this window that is ten requests of 512 bytes instead of
-one of 153,600, and for a one-minute window it is sixty. That's fewer bytes and far more round
-trips. edfcore takes the single contiguous read and reports how big it was.
+every 15,360 bytes, and no byte range holds only them. Collecting the stripes would take one small
+read per record: ten requests of 512 bytes for this window instead of one of 153,600, and sixty for
+a one-minute window. That reads fewer bytes but makes far more round trips, so edfcore makes the
+single contiguous read and reports its size.
 
 Both numbers are on the chunk:
 
@@ -131,8 +131,8 @@ chunk.byteLength;              // 153,600 bytes actually read
 // 2,560 samples x 2 bytes = 5,120 bytes of interest. Overread factor: 30.
 ```
 
-`chunk.byteLength` is the bytes that came off the source. When you want more than one channel,
-name them all in one call. The bytes are already being read.
+`chunk.byteLength` is the number of bytes read from the source. When you want more than one channel,
+name them all in one call, since their bytes are in the same read.
 
 ## The allocation budget
 
@@ -165,9 +165,9 @@ Reading records { start: 0, count: 28800 } needs a 442368000-byte buffer, above 
 allocated. Next: read at most 17476 records per call, or raise options.maxMaterializeBytes.
 ```
 
-A record range is the one allocation whose size *you* control directly, and decoded output is much
+A record range is the one allocation whose size you control directly, and decoded output is much
 larger than the file. For EDF, two bytes on disk become four in the `Int32Array` of digital samples
-and eight in the `Float64Array` of physical values: a **4x expansion** to physical. Converting that
+and eight in the `Float64Array` of physical values: a 4x expansion to physical. Converting that
 eight-hour file whole needs 1.6 GiB of `Float64Array` for 422 MiB of disk. For BDF the ratio is
 8/3, since samples are three bytes on disk.
 
@@ -180,14 +180,14 @@ budget:
 | `decodeDigital` | `Int32Array` of digital values | 4 |
 | `toPhysical` | `Float64Array` of physical values | 8 |
 
-Two more refuse against the same budget off that path, and neither is proportional to the samples
-you asked for: `readEnvelope`'s bucket accumulator and `validateRecording`'s sample-scan scratch.
-The record-index scan reads the budget too, but as a cap on its block size rather than as a
-refusal — a full traversal never throws for being large, it just reads in smaller pieces.
+Two more allocations off that path are checked against the same budget, and neither is proportional
+to the samples you asked for: `readEnvelope`'s bucket accumulator and `validateRecording`'s
+sample-scan scratch. The record-index scan also reads the budget, but uses it to cap its block size.
+A full traversal never throws for being large; it reads in smaller pieces.
 
 Passing an `out` array to `decodeDigital` or `toPhysical` skips the allocation, and with it the
-budget check for that stage. That's how to run a viewer that reads continuously. `readRecordBytes`
-has no `out`, so its buffer is always checked.
+budget check for that stage, which is what a viewer that reads continuously should do.
+`readRecordBytes` has no `out`, so its buffer is always checked.
 
 Raise the budget when you want a large read. Lower it in a browser tab to get a typed error
 instead of a crash:
@@ -196,15 +196,16 @@ instead of a crash:
 await readRecords(recording, selection, { maxMaterializeBytes: 16 * 1024 * 1024 });
 ```
 
-`buildRecordIndex` is one of two calls in edfcore that traverse the whole file — `validateRecording` is the other — and it treats the
-budget as a chunk size rather than a ceiling. It reads `floor(budget / recordByteLength)` records
-at a time, capped at a 4 MiB working set whatever the budget says, so memory stays flat however
-large the file is. It reports progress through `onProgress(done, total)`.
+`buildRecordIndex` is one of two calls in edfcore that traverse the whole file (`validateRecording`
+is the other), and it treats the budget as a chunk size rather than a ceiling. It reads
+`floor(budget / recordByteLength)` records at a time, capped at a 4 MiB working set whatever the
+budget says, so memory use does not grow with the file. It reports progress through
+`onProgress(done, total)`.
 
 ## `cachedSource`
 
 `cachedSource` wraps any `ByteSource` in a block-aligned LRU. It's the only cache of file bytes in
-edfcore and it's opt-in. Remove it by deleting one wrapper from the expression that built the
+edfcore and it's opt-in. To remove it, delete the wrapper from the expression that built the
 source.
 
 ```ts
@@ -216,12 +217,11 @@ const recording = await openEdf(
 );
 ```
 
-Blocks default to 1 MiB and the LRU budget to 64 MiB. Blocks are **byte**-aligned, not
-record-aligned: the cache is handed byte ranges and never parses a header, so it has no record
-size to align to — it serves the header read like any other, which is why the first block is
-already resident below.
-Round `blockBytes` to a multiple of `header.recordByteLength` yourself if you want block
-boundaries to fall on record boundaries.
+Blocks default to 1 MiB and the LRU budget to 64 MiB. Blocks are byte-aligned, not record-aligned.
+The cache is handed byte ranges and never parses a header, so it has no record size to align to. It
+serves the header read like any other, which is why the first block is already resident in the
+measurement below. Round `blockBytes` to a multiple of `header.recordByteLength` yourself if you
+want block boundaries to fall on record boundaries.
 
 ### Scrolling with the cache in place
 
@@ -233,20 +233,19 @@ two channels at a time:
 | bare source | 30 | 1,246,800 |
 | `cachedSource`, 1 MiB blocks | 1 | 1,048,576 |
 
-Thirty requests become one, and the samples are identical. Comparing every decoded value from both
-runs gives an exact match. **Removing `cachedSource` changes the number of reads and nothing
-else.** If a bug appears while the cache is in place, delete the wrapper. If the bug survives, the
-cache wasn't involved.
+Thirty requests become one, and every decoded value is identical across the two runs. Removing
+`cachedSource` changes the number of reads and nothing else. If a bug appears while the cache is in
+place, delete the wrapper; if the bug persists, the cache wasn't involved.
 
 The single read is the second 1 MiB block. The first was already resident because the header read
 at open pulled it in, so the reads that come with opening a file are not wasted.
 
-A cached read returns a **copy**, never a view into a retained block. A caller who writes into the
-array it was handed can't corrupt what the next reader sees. Concurrent reads that want the same
-block issue one underlying read between them.
+A cached read returns a copy, never a view into a retained block, so a caller who writes into the
+array it was handed can't corrupt what the next reader sees. Concurrent reads of the same block
+share one underlying read.
 
-Reads larger than the whole LRU budget bypass the cache entirely rather than evicting every block
-on their way through.
+Reads larger than the LRU budget bypass the cache instead of evicting every block on their way
+through.
 
 > **Note**
 > `cachedSource` caches bytes. The record index separately memoises record onsets it has already
@@ -255,9 +254,9 @@ on their way through.
 
 ## Advice for a scrolling viewer
 
-**Read record ranges, not seconds, once you are scrolling.** Resolve the viewport to records once
-with `resolveTimeWindow`, which is pure and does no I/O, then step through them with
-`readRecords`. You get exactly one read per frame and you can see the cost before paying it.
+Read record ranges, not seconds, once you are scrolling. Resolve the viewport to records once with
+`resolveTimeWindow`, which is pure and does no I/O, then step through them with `readRecords`. You
+get one read per frame, and you can see the cost before you pay it.
 
 ```ts
 import { resolveTimeWindow } from 'edfcore';
@@ -266,37 +265,37 @@ const ranges = resolveTimeWindow(recording.timeline, recording.index, startSecon
 // ranges is the exact record cost of that window, before a byte is read.
 ```
 
-**Prefer one wide read to several narrow ones.** Thirty ten-second windows cost thirty reads; one
+Prefer one wide read to several narrow ones. Thirty ten-second windows cost thirty reads; one
 300-second window covering the same records costs one, for the same 1,246,800 bytes. If your
 viewport is 10 seconds and the user is scrolling, read a minute and serve the next five frames
 from it.
 
-**Name every channel you need in one call.** The bytes for all of them are in the range you are
+Name every channel you need in one call. The bytes for all of them are in the range you are
 already reading.
 
-**Reuse output arrays.** `decodeDigital` and `toPhysical` both take an `out` argument and write
-into it, so a viewer redrawing at 60 Hz can allocate once at startup. An oversized `out` is
-narrowed with `subarray`, which shares memory, so `result.length` is still the true sample count.
+Reuse output arrays. `decodeDigital` and `toPhysical` both take an `out` argument and write into it,
+so a viewer redrawing at 60 Hz can allocate once at startup. An oversized `out` is narrowed with
+`subarray`, which shares memory, so `result.length` still equals the sample count.
 
-**Wrap the source in `cachedSource` when it's remote.** Over HTTP, `httpSource` also takes
-`maxConcurrency`. Concurrency belongs to the source. `readWindow` issues its runs one after
-another, so the read pattern you observe is the one it asked for.
+Wrap the source in `cachedSource` when it's remote. Over HTTP, `httpSource` also takes
+`maxConcurrency`. Concurrency is a property of the source: `readWindow` issues its runs one after
+another, so the read pattern you observe is the one it requested.
 
-**Build a complete index only when you need gaps located.** On a continuous file the probed index
+Build a complete index only when you need gaps located. On a continuous file the probed index
 `openEdf` gives you already answers every window. On EDF+D it is the price of asking where the gaps
-are, and it is the only one a *reading* call can make you pay by surprise: everything else on this
-page is proportional to the window you asked for, not to the file.
+are, and the only cost a reading call can add unexpectedly: everything else on this page is
+proportional to the window you asked for, not to the file.
 
 It is not the library's only cost proportional to the file. `validateRecording` has two of its own,
-and neither is a surprise — you asked for a conformance sweep. On a discontinuous file it makes the
-same traversal `buildRecordIndex` makes, for the same onsets, unless you hand it a complete index;
-that is what the `index` option is for, and why [Validation](/docs/validation) puts it as
-"conformance costs one traversal rather than two". On top of that, `scanSamples` reads every sample
-of every record: `edfcore validate` on the 48 MB polysomnogram in the test corpus reports
+both expected, since you asked for a conformance sweep. On a discontinuous file it makes the same
+traversal `buildRecordIndex` makes, for the same onsets, unless you pass a complete index through
+the `index` option; [Validation](/docs/validation) describes this as
+"conformance costs one traversal rather than two". `scanSamples` also reads every sample of every
+record: `edfcore validate` on the 48 MB polysomnogram in the test corpus reports
 `scanned 2650 records, read 48,336,000 bytes`, and on a 13 GiB BDF it is 13 GiB.
 
-Neither fires unasked. Without `scanSamples`, validating a continuous file reads nothing at all —
-`recordsScanned` and `bytesRead` both come back `0`.
+Neither runs unless you ask for it. Without `scanSamples`, validating a continuous file reads
+nothing: `recordsScanned` and `bytesRead` both come back `0`.
 
 ## Where to go next
 
