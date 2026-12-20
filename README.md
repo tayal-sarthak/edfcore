@@ -3,7 +3,7 @@
 [![downloads](https://img.shields.io/npm/dt/edfcore?label=downloads)](https://www.npmjs.com/package/edfcore)
 
 edfcore reads EDF, EDF+, BDF and BDF+ biosignal files in TypeScript, in the browser and in
-Node. Real random access, no dependencies.
+Node. It reads only the parts of a file you ask for, and it has no runtime dependencies.
 
 ```bash
 npm install edfcore
@@ -21,13 +21,13 @@ npx edfcore validate overnight.edf        # full conformance sweep; exits 1 on f
 npx edfcore json overnight.edf            # the header as JSON, for jq
 ```
 
-Patient identification is omitted unless you pass `--patient`. Diagnostics, events and gaps print twenty
-at a time; `--limit <n>` changes that.
+Patient identification is left out unless you pass `--patient`. Diagnostics, events and gaps
+print twenty at a time; `--limit <n>` changes that.
 
 ## How do I read an EDF file in JavaScript?
 
-Open a source, pick a signal, read a time window, convert it to physical units. In the browser,
-a `File` from an `<input type="file">` works directly:
+The usual sequence is to open a source, pick a signal, read a time window and convert it to
+physical units. In the browser, a `File` from an `<input type="file">` can be passed directly:
 
 ```ts
 import { openEdf, blobSource, getSignal, readWindow, toPhysical } from 'edfcore';
@@ -46,7 +46,7 @@ if (chunk?.signals[0] === undefined) throw new Error('no data in that window');
 const microvolts = toPhysical(fp1, chunk.signals[0].digital);   // Float64Array
 ```
 
-In Node, swap the source and nothing else changes:
+In Node, only the source is different:
 
 ```ts
 import { openEdf, getSignal, readWindow, toPhysical } from 'edfcore';
@@ -59,14 +59,14 @@ console.log(recording.header.variant);                  // 'EDF+C'
 console.log(recording.header.signals.map((s) => s.label));
 console.log(recording.timeline.spanSeconds);
 
-// fileSource opens a descriptor and closing it is yours.
+// fileSource opens a file descriptor; close it when you are done.
 await source.close();
 ```
 
-Reading those ten seconds out of a twelve-hour recording reads roughly ten seconds' worth of
-bytes. Nothing loads the whole file.
+Reading ten seconds from a twelve-hour recording reads roughly ten seconds' worth of bytes.
+edfcore does not load the whole file.
 
-Events come from the same recording, with exact times:
+Events (EDF+ annotations) are read from the same recording:
 
 ```ts
 import { readAnnotations } from 'edfcore';
