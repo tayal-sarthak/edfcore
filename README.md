@@ -81,38 +81,38 @@ for (const event of annotations) {
 }
 ```
 
-> **Status: 0.6.x, early.** edfcore runs 5,200+ tests on generated fixtures, and it's checked
-> against public corpora it didn't author: the EDF, EDF+ and 24-bit BDF+ test files from
-> teuniz.net, PhysioNet's sleep-edfx (a real 22-hour polysomnography recording and its
-> sleep-staging file) and CHB-MIT (pediatric scalp EEG), and the format author's own calibration
-> file from edfplus.info. Those checks are numeric. Channels labelled `sine 8.5 Hz` decode to
-> 8.5 Hz at their stated amplitude, the 24-bit and 16-bit paths agree on identical signals,
-> and the rectal temperature channel of a real recording reads 37 °C. Run them with
+> **Status: 0.6.x, early.** edfcore runs 5,200+ tests on generated fixtures. It is also checked
+> against public files that other tools wrote: the EDF, EDF+ and 24-bit BDF+ test files from
+> teuniz.net, PhysioNet's sleep-edfx (a 22-hour polysomnography recording and its sleep-staging
+> file), CHB-MIT (pediatric scalp EEG), and the calibration file the format's author published on
+> edfplus.info. The checks compare values: channels labelled `sine 8.5 Hz` decode to 8.5 Hz at
+> their stated amplitude, the 24-bit and 16-bit paths agree on identical signals, and the rectal
+> temperature channel of a clinical recording reads 37 °C. Run them with
 > `npm run corpus:fetch && npm test`.
 >
-> That harness exists as of 0.2.34-0.2.48: edfcore reproduces pyEDFlib's float64 output bit for
-> bit on synthetic files and on the real corpus, agrees with MNE to 1e-12 relative, and matches
-> pyEDFlib's annotation onsets to the tick. Regenerate the reference values with `scripts/golden/*.py`.
-> The API can still move. See [Roadmap](#roadmap).
+> Since 0.2.34-0.2.48, edfcore has reproduced pyEDFlib's float64 output bit for bit on synthetic
+> files and on the public corpus, agreed with MNE to 1e-12 relative, and matched pyEDFlib's
+> annotation onsets to the tick. `scripts/golden/*.py` regenerates the reference values. The API
+> can still change; see [Roadmap](#roadmap).
 
 ---
 
 ## When to use edfcore, and when not to
 
-**Use it when** you need to read EDF, EDF+, BDF or BDF+ in JavaScript or TypeScript. That
-covers browser-based EEG and sleep viewers, Electron desktop tools, Node data pipelines, and
-research upload portals that must not send recordings to a server.
+Use edfcore when you need to read EDF, EDF+, BDF or BDF+ from JavaScript or TypeScript: in a
+browser-based EEG or sleep viewer, an Electron desktop tool, a Node data pipeline, or a research
+upload portal that must not send recordings to a server.
 
-**Use something else when:**
+Use something else in these cases:
 
-- **You are already in Python.** pyEDFlib and MNE are mature, validated against enormous
-  amounts of real data, and have years of clinical use behind them. Don't port a working Python
-  pipeline to JavaScript for the sake of it.
-- **You want a whole viewer stack.** [`@epicurrents/edf-reader`](https://github.com/epicurrents/edf-reader)
-  is strong prior art and arrives with an EEG application framework attached.
-- **You need analysis, not file access.** edfcore does not filter, resample, re-reference,
-  build montages, run ICA, reject artifacts, or detect events. Those are permanent non-goals.
-- **You need to *write* EDF.** edfcore is read-only through 1.0.
+- If you already work in Python, pyEDFlib and MNE are mature and have years of clinical use
+  behind them. A working Python pipeline gains nothing from a port to JavaScript.
+- If you want a complete viewer stack,
+  [`@epicurrents/edf-reader`](https://github.com/epicurrents/edf-reader) is the most complete
+  prior art and comes with an EEG application framework.
+- If you need signal analysis, edfcore does not filter, resample, re-reference, build montages,
+  run ICA, reject artifacts or detect events. These are permanent non-goals.
+- If you need to write EDF files: edfcore is read-only through 1.0.
 
 ---
 
