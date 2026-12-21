@@ -118,31 +118,31 @@ Use something else in these cases:
 
 ## Why this exists
 
-EDF is the standard container for EEG, sleep studies, ECG and EMG. Python has excellent tooling
-for it. JavaScript didn't. This is every EDF package on npm, surveyed in mid-2026:
+EDF is the standard file format for EEG, sleep studies, ECG and EMG. Python has mature tools for
+it; JavaScript had very little. A survey of the EDF packages on npm in mid-2026 found this:
 
 | | Before edfcore |
 |---|---|
 | TypeScript types | No standalone reader ships them |
 | Random access | Nothing published does byte-range reads; a 24 h study is loaded whole or not at all |
 | BDF (24-bit) | No published package can read it. BioSemi hardware has no JS support |
-| EDF+D (gaps) | Unsupported or, worse, decoded as if contiguous, producing a silently wrong timeline |
+| EDF+D (gaps) | Unsupported, or decoded as if contiguous, which puts every record after a gap at the wrong time |
 | Errors | `console.warn` and `null`, or bare thrown strings; nothing typed or located |
-| Header validation | Essentially none. No size checks, no degenerate-range checks |
+| Header validation | Little or none: no size checks and no degenerate-range checks |
 
 Those rows describe the packages as published to npm. `@epicurrents/edf-reader`'s repository
-does random access and BDF, and its published artifact predates a good deal of that work — the
-[comparison page](https://edfcore.vercel.app/docs/comparison) has the column-by-column version
-and says which claims that survey verified and which it did not.
+supports random access and BDF, but its published version predates much of that work. The
+[comparison page](https://edfcore.vercel.app/docs/comparison) has the full table and says which
+claims that survey verified and which it did not.
 
-So people building EEG viewers don't reach for an EDF package. They hand-roll a parser and
-reproduce the same bugs.
+As a result, most people building EEG viewers in JavaScript write their own parser, and the same
+bugs keep turning up.
 
-The strongest existing implementation is
-[`@epicurrents/edf-reader`](https://github.com/epicurrents/edf-reader): real TAL parsing, real
-partial reads, BDF support. It's a plugin inside an EEG application framework, so it arrives
-with that framework attached. Use it if you want a whole viewer stack. edfcore is a small,
-standalone, dependency-free file-format library you can drop into any project.
+The most complete existing implementation is
+[`@epicurrents/edf-reader`](https://github.com/epicurrents/edf-reader) (real TAL parsing, real
+partial reads, BDF support). It is a plugin for an EEG application framework and depends on that
+framework, so it suits a project that wants a full viewer stack. edfcore is a standalone
+file-format library with no dependencies, which you can add to any project.
 
 ---
 
