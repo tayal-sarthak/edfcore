@@ -148,51 +148,60 @@ file-format library with no dependencies, which you can add to any project.
 
 ## Design in one page
 
-**A bad file either throws or reports itself.** One rule decides which. If edfcore can't
-continue without inventing something, it throws. If it can continue on what the file says, it
-records a diagnostic on the result. There's no third option, and nothing is written to the
-console.
+### Errors and diagnostics
+
+If edfcore would have to invent a value to continue, it throws. If it can continue using what the
+file declares, it records a diagnostic on the result, and nothing is written to the console.
 
 ```ts
 const recording = await openEdf(source);
 for (const d of recording.header.diagnostics) {
-  console.log(d.code, d.message, d.byteOffset);   // your logger, your call
+  console.log(d.code, d.message, d.byteOffset);   // or send them to your own logger
 }
 ```
 
-Every diagnostic names the field at fault, the spec clause it violates, and what to do next. One
-anchored to a header field carries that field's byte offset and its raw bytes as written too. The
-two about the spacing of record onsets carry neither, because the defect is a relationship between
-records rather than a value sitting at an offset — they name the record instead where one record is
-at fault, and the whole file where the shape is. Pass `{ strict: true }` and the first one throws
-instead.
+Every diagnostic names the field at fault, the spec clause it violates and what to do next. A
+diagnostic about a header field also carries the field's byte offset and its raw bytes. The two
+about the spacing of record onsets carry neither, because they describe a relationship between
+records; they name the record at fault, or the whole file. With `{ strict: true }`, the first
+warning or error is thrown instead of recorded.
 
-**Digital and physical are two functions.** `chunk.signals[i].digital` is an `Int32Array` of
-the values as stored. `toPhysical(signal, digital)` returns a `Float64Array` in the signal's own
-units. There's no `{ physical: true }` option, because it would change the return type, and no
-`Float32` output (it costs about a quarter of a quantisation step on 24-bit BDF).
+### Digital and physical values
 
-**Scaling can be refused.** A header that declares `digitalMinimum === digitalMaximum` defines
-no scale: the gain is a division by zero. edfcore sets `signal.scale` to `undefined`, so reading
-the gain without checking is a compile error, and `toPhysical` throws `EdfScalingError` at
-runtime (it accepts any `EdfSignal`, so the call itself is not type-gated). `decodeDigital`
-keeps working. EDFlib substitutes a gain of 1 here and returns ADC counts labelled as microvolts.
+`chunk.signals[i].digital` is an `Int32Array` of the values as stored, and
+`toPhysical(signal, digital)` returns a `Float64Array` in the signal's own units. There is no
+`{ physical: true }` option, because it would change the return type, and no `Float32` output,
+which would lose about a quarter of a quantisation step on 24-bit BDF.
 
-**Sample rates stay per-signal.** An EDF file can hold EEG at 256 Hz, ECG at 512 Hz and
-temperature at 1 Hz. There's no recording-wide rate. Sample indexing uses `samplesPerRecord`
-rather than a floating-point rate, and `sampleRateHz` is `undefined` when the record duration is
-zero (which is legal EDF).
+### Signals with no usable scale
 
-**Event times are exact.** Annotation onsets are parsed digit by digit into `bigint`
-hundred-nanosecond ticks, not through `parseFloat`. Compare in ticks, not floats — and against a
-window use `onsetTicksFromFirstRecord`, the axis reads measure from, rather than `onsetTicks`.
+A header that declares `digitalMinimum === digitalMaximum` defines no scale, because the gain
+would be a division by zero. edfcore leaves `signal.scale` as `undefined`, so TypeScript makes you
+check it before reading the gain, and `toPhysical` throws `EdfScalingError` at runtime (it accepts
+any `EdfSignal`, so the type system does not catch the call itself). `decodeDigital` still works.
+EDFlib substitutes a gain of 1 in this case and returns ADC counts labelled as microvolts.
 
-**Gaps are structural.** `readWindow` always returns an array of chunks, one per contiguous
-run, including for continuous files. A window that falls inside a gap returns `[]`. There's no
-gap-filling and no option to enable it.
+### Sample rates
 
-**No `Date`.** EDF stores local time at the patient with no timezone, and a `Date` would apply
-the reader's zone instead. You get `EdfCalendarDate` and `EdfClockTime`, plus
+An EDF file can hold EEG at 256 Hz, ECG at 512 Hz and temperature at 1 Hz. There's no
+recording-wide rate. Sample indexing uses `samplesPerRecord` instead of a floating-point rate, and
+`sampleRateHz` is `undefined` when the record duration is zero (which is legal EDF).
+
+### Event times
+
+Annotation onsets are parsed digit by digit into `bigint` ticks of 100 ns, without going through
+`parseFloat`. Compare times as ticks, and against a window use `onsetTicksFromFirstRecord`, the axis
+reads measure from, rather than `onsetTicks`.
+
+### Gaps
+
+`readWindow` returns an array of chunks, one per contiguous run, even for continuous files. A
+window that falls inside a gap returns `[]`. There's no gap-filling and no option to enable it.
+
+### Dates and times
+
+EDF stores the local time where the recording was made, with no time zone, and a `Date` would
+apply the reader's zone instead. edfcore returns `EdfCalendarDate` and `EdfClockTime`, plus
 `formatStartTimeNaive()` for a zone-free ISO-like string.
 
 ---
