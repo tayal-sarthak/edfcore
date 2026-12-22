@@ -208,10 +208,9 @@ apply the reader's zone instead. edfcore returns `EdfCalendarDate` and `EdfClock
 
 ## Reading data
 
-The unit of I/O is the **record range**, not the channel range. EDF interleaves every channel
-inside each data record, so there's no cheap single-channel read: asking for one channel over a
-window still reads the records containing it. `chunk.byteLength` reports the bytes actually
-read.
+edfcore reads whole data records. EDF interleaves every channel inside each record, so reading
+one channel over a window still reads the full records that contain it. `chunk.byteLength`
+reports how many bytes a read took.
 
 ```ts
 import { openEdf, readWindow, resolveTimeWindow } from 'edfcore';
@@ -220,7 +219,7 @@ import { fileSource } from 'edfcore/node';
 const source = await fileSource('./overnight.edf');
 const recording = await openEdf(source);
 
-// resolveTimeWindow is pure and does no I/O, so you can audit the cost first.
+// resolveTimeWindow does no I/O, so you can check what a read will cost first.
 const ranges = resolveTimeWindow(recording.timeline, recording.index, 3600, 30);
 
 const chunks = await readWindow(recording, {
@@ -232,13 +231,13 @@ const chunks = await readWindow(recording, {
 await source.close();
 ```
 
-Chunks are record-aligned and may be slightly wider than requested. `trimToWindow()` narrows
-them to a sample-exact window using integer arithmetic on `(record, sampleWithinRecord)` rather
-than `round(t * rate)`.
+Chunks are aligned to records and can be slightly wider than requested. `trimToWindow()` cuts
+them to the exact samples of the window, using integer arithmetic on
+`(record, sampleWithinRecord)` instead of `round(t * rate)`.
 
 ### Sources
 
-One interface, four adapters, all universal:
+Four adapters implement the `ByteSource` interface and work in every runtime:
 
 ```ts
 byteSource(arrayBufferOrUint8Array)
@@ -247,21 +246,22 @@ httpSource(url, { headers })              // HTTP Range requests
 cachedSource(inner, { blockBytes })       // the only caching, opt-in
 ```
 
-and from `edfcore/node`:
+`edfcore/node` adds two for files on disk:
 
 ```ts
 fileSource('./recording.edf')
 fileHandleSource(handle, byteLength)
 ```
 
-Bring your own by implementing `ByteSource`, which has three members. The contract is *exactly
-`length` bytes or reject*, and edfcore verifies it on every call, including on sources you
-supplied.
+You can write your own by implementing `ByteSource`, which has three members. A read must
+return exactly `length` bytes or reject, and edfcore checks this on every call, including for
+sources you write.
 
 ### Discontinuous recordings
 
-Opening a file never scans it. For EDF+D the index starts out `'probed'`, meaning record 0 and
-the last record only. It throws rather than map a timestamp to a record across an unmapped gap:
+Opening a file does not scan it. For EDF+D, the index starts out `'probed'`, which means only
+record 0 and the last record have been read. A read that would have to place a time across a gap
+the index has not mapped throws until you build the full index:
 
 ```ts
 const index = await buildRecordIndex(recording, { onProgress: (done, total) => … });
@@ -272,13 +272,13 @@ index.segments;   // EdfSegment[] — only defined once coverage is complete
 index.gaps;       // EdfGap[]
 ```
 
-`segments` is `undefined` while coverage is `'probed'`, so no property reads as
-"continuous" before anything has checked.
+`segments` is `undefined` while coverage is `'probed'`, so code cannot mistake a file that has
+not been scanned for a continuous one.
 
 ### Triage
 
-`inspectEdf()` reads at most 128 KiB and never throws on malformed content. It is the right first
-call for an unfamiliar file:
+`inspectEdf()` reads at most 128 KiB and does not throw on malformed content, which makes it a
+good first call for an unfamiliar file:
 
 ```ts
 const { ok, variant, header, diagnostics } = await inspectEdf(source);
@@ -289,14 +289,13 @@ console.log(formatDiagnostics(diagnostics));
 
 ## What it deliberately does not do
 
-edfcore is a file-format library. It is not an EEG analysis framework. These are permanent non-goals: filtering, resampling,
-re-referencing, montages, ICA, artifact rejection, bad-channel detection, spectral analysis,
-event detection, channel-type inference from labels, unit normalisation to SI volts, and
-anything involving AI or a network service.
+edfcore is a file-format library, and EEG analysis is out of its scope. These are permanent
+non-goals: filtering, resampling, re-referencing, montages, ICA, artifact rejection, bad-channel
+detection, spectral analysis, event detection, channel-type inference from labels, unit
+normalisation to SI volts, and anything involving AI or a network service.
 
-Writing EDF is out of scope through 1.0. Producing a *correct* file is a much larger normative
-commitment than tolerating an incorrect one, and a subtly non-conformant writer would undermine
-the reason to trust the reader.
+Writing EDF is out of scope through 1.0. Writing correct files is a much larger commitment than
+reading imperfect ones, and a writer with conformance bugs would undermine trust in the reader.
 
 ---
 
