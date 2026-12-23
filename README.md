@@ -302,19 +302,16 @@ reading imperfect ones, and a writer with conformance bugs would undermine trust
 ## Compatibility
 
 - **Node** ≥ 22.12.0 · **Chrome/Edge** 94+ · **Firefox** 93+ · **Safari** 15.4+
-- The browser half of that line is tested, not asserted. Every other test in this repository runs
-  under `environment: 'node'`, where `process.env` and `Buffer.from` work perfectly — so none of
-  them could catch a bare Node global, which needs no import and passes the module-graph walk
-  untouched. Since 0.2.11 the built universal bundle is driven end to end in a realm whose
-  Node-only globals throw the way a browser does. The version numbers above remain a
-  syntax-and-API floor rather than a per-browser test matrix; what is now checked is that nothing
-  reaches outside the platform.
-- ESM only. `require()` works on Node ≥ 22.12 (there is no top-level `await` anywhere in the
-  module graph, which is what makes that safe).
-- Zero runtime dependencies, permanently. `edfcore/node` imports `node:fs/promises` and nothing
+- The browser versions are a syntax-and-API floor, not a per-browser test matrix. What the tests
+  do check is that the universal bundle uses no Node-only global. The rest of the suite runs under
+  `environment: 'node'`, where a stray `process.env` or `Buffer.from` would work and go unnoticed,
+  so since 0.2.11 the built universal bundle is also run end to end in a realm where those globals
+  throw, as they would in a browser.
+- ESM only. `require()` works on Node ≥ 22.12, because the module graph has no top-level `await`.
+- No runtime dependencies, now or later. `edfcore/node` imports `node:fs/promises` and nothing
   else.
-- Three entry points, no environment conditions in the exports map: `edfcore`, `edfcore/node`,
-  `edfcore/validate`.
+- Three entry points, with no environment conditions in the exports map: `edfcore`,
+  `edfcore/node` and `edfcore/validate`.
 
 ---
 
@@ -328,15 +325,15 @@ reading imperfect ones, and a writer with conformance bugs would undermine trust
 | Diagnostic codes | 46 |
 | CLI commands | 6 |
 
-Every number above is asserted against the package by
-[`tests/integration/api-surface.test.ts`](tests/integration/api-surface.test.ts) — it counts the
-real exports, renders the real `--help`, and fails when this table drifts from either.
+Every number above is checked against the package by
+[`tests/integration/api-surface.test.ts`](tests/integration/api-surface.test.ts). It counts the
+exports, renders `--help`, and fails if this table disagrees with either.
 
-The first two rows are also served at [`/api.json`](https://edfcore.vercel.app/api.json), which
-the documentation site generates at deploy time by importing the three published entry points and
-counting what they export, so it needs no maintenance at all. The other three are not there and
-cannot be: types are erased before that endpoint can see them, and the diagnostic codes and CLI
-commands are counted by reading source rather than by importing a barrel.
+The first two rows are also served at [`/api.json`](https://edfcore.vercel.app/api.json). The
+documentation site generates that file at deploy time by importing the three published entry
+points and counting their exports. The other three rows can't be served the same way: types are
+erased before that endpoint can see them, and the diagnostic codes and CLI commands are counted
+from source rather than from imports.
 
 ---
 
