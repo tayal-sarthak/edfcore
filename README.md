@@ -339,109 +339,119 @@ from source rather than from imports.
 
 ## Roadmap
 
-**0.1 — reads everything, lies about nothing.** All six variants, the primitive/I/O/convenience
-layers, `inspectEdf`, `edfcore/validate`, six source adapters, the full diagnostic vocabulary.
+### 0.1
 
-**Numerical interop, as of 0.2.34.** edfcore reproduces **pyEDFlib's float64 physical values bit
-for bit** on EDF and 24-bit BDF, across symmetric and asymmetric ranges. That is a test, not a
-belief: `scripts/golden/generate.py` writes the fixtures with pyEDFlib's own writer, reads them
-back with pyEDFlib, and records every sample as its exact IEEE-754 bit pattern;
-`tests/corpus/golden-values.test.ts` compares with `Object.is`, so one ULP is a failure. Nothing in
-`tests/corpus/golden/` was produced by edfcore. Substituting the numerically better textbook
-expression fails it on 140 of 256 samples — which is why the EDFlib form is pinned.
+All six variants, the primitive/I/O/convenience layers, `inspectEdf`, `edfcore/validate`, six source
+adapters, the full diagnostic vocabulary.
 
-**MNE, as of 0.2.44.** edfcore agrees with MNE to within 1e-12 relative — a weaker claim than the
-one above, and deliberately so. MNE returns SI units, so a microvolt channel arrives divided by
-1e6, and that division is lossy; the residue is MNE's unit conversion rather than a disagreement
-about the sample. Bit-parity is claimed for pyEDFlib alone. Both readers also agree with the file's
-own declaration about POLARITY on a negative-gain channel, which a value comparison alone could not
-establish.
+### Numerical parity with pyEDFlib (0.2.34)
 
-**The public corpora, as of 0.2.48.** The bit-for-bit claim above also holds on files nobody here
-chose: a **22-hour clinical polysomnogram** from sleep-edfx, and the teuniz generator files in EDF,
-EDF+ and 24-bit BDF+. Sampled at the start, the middle and the end of every signal — the end window
-being the one that catches record arithmetic drifting with distance, which a sample near record 0
-cannot.
+edfcore reproduces pyEDFlib's float64 physical values bit for bit on EDF and 24-bit BDF, across
+symmetric and asymmetric ranges. `scripts/golden/generate.py` writes the fixtures with pyEDFlib's
+own writer, reads them back with pyEDFlib, and records every sample as its exact IEEE-754 bit
+pattern; `tests/corpus/golden-values.test.ts` compares with `Object.is`, so a difference of one ULP
+fails. Nothing in `tests/corpus/golden/` was produced by edfcore. The numerically better textbook
+expression fails this test on 140 of 256 samples, which is why edfcore keeps the EDFlib form.
 
-What else those files establish, which synthetic fixtures cannot:
+### Agreement with MNE (0.2.44)
+
+edfcore agrees with MNE to within 1e-12 relative. The bound is looser on purpose: MNE returns SI
+units, so a microvolt channel arrives divided by 1e6, and that division is lossy. The remaining
+difference comes from MNE's unit conversion, not from a disagreement about the sample. Bit-parity is
+claimed for pyEDFlib alone. Both readers also agree with the file's own declaration about polarity
+on a negative-gain channel, which a value comparison alone could not establish.
+
+### Public corpora (0.2.48)
+
+The bit-for-bit result also holds on files this project did not create: a 22-hour clinical
+polysomnogram from sleep-edfx, and the teuniz generator files in EDF, EDF+ and 24-bit BDF+. Each
+signal is sampled at the start, the middle and the end; the end window catches record arithmetic
+that drifts with distance, which a sample near record 0 would miss.
+
+Those files also check things that synthetic fixtures cannot:
 
 | Claim | Checked how |
 |---|---|
 | Annotation onsets match pyEDFlib | 154 sleep stages from a real scoring file, to the tick |
-| A legally **zero** record duration works | that same file — where `sampleRateHz` is `undefined` and any rate-derived expression yields `NaN` |
+| A legal zero record duration works | that same file, where `sampleRateHz` is `undefined` and any rate-derived expression yields `NaN` |
 | The 1985–2084 year rule is right | a 1989 recording, against a reader that implements it independently |
 | Decimation keeps every extreme | 7,950,000 samples reduced to 1,000 buckets, compared with an exhaustive reduction |
 | The bucket grid ignores chunk size | 265 chunks versus a handful |
 | Memory is bounded by the chunk | that 22-hour envelope produced under a 512 KiB budget |
 | Streaming equals reading | 42 streamed chunks concatenated and compared sample by sample |
-| **Random access is real** | a 30-second window twelve hours in costs **under 64 KB** over HTTP |
-| `validate` is usable as a CI gate | exits 0 on a real recording from a real sleep lab |
+| Random access reads only the window | a 30-second window twelve hours in costs under 64 KB over HTTP |
+| `validate` is usable as a CI gate | exits 0 on a clinical recording from a sleep lab |
 | The sample scan sees what pyEDFlib sees | whole-signal digital extremes, all seven files |
 
-Those tests need the corpus and skip without it. `coverage.test.ts` always runs and says which
-state you are in, because a skipped test and a passing one look identical in a summary line:
+Those tests need the corpus and skip without it. `coverage.test.ts` always runs and reports which
+state you are in, since a skipped test and a passing one look the same in a summary line:
 
 ```bash
 npm run corpus:fetch
 ```
 
-**CHB-MIT, as of 0.2.58.** A second real clinical recording, deliberately unlike the first: 23
-channels at a uniform 256 Hz in one-second records, recorded in 2010 at another institution, where
-sleep-edfx is 7 channels at mixed rates in 30-second records from 1989. Same bit-for-bit parity. It
-also supplies something no synthetic fixture here had — a montage that names one derivation twice,
-which is what `EdfAmbiguousChannelError` exists for and had until now only ever been raised against
-a fixture written to raise it.
+### CHB-MIT (0.2.58)
 
-**The format author's own calibration file, as of 0.2.60.** `calib.rec` was written by Bob Kemp —
-who wrote the EDF specification — expressly to check that a reader gets amplitude *and polarity*
-right. It is the only fixture here whose expected values come from neither edfcore nor another
-library but from the file's own design: its gain is 25/1024, exactly representable in binary, so
-digital `-2048` is exactly `-50 µV` and a human can check it from the header by hand. edfcore
-returns the exact levels, and the negative extreme comes from the negative code — which is the
-whole point, since a reader that swapped the bounds would return plausible microvolts of the wrong
-sign and invert the clinical reading of the trace.
+A second clinical recording, chosen to differ from the first: 23 channels at a uniform 256 Hz in
+one-second records, recorded in 2010 at another institution, where sleep-edfx is 7 channels at mixed
+rates in 30-second records from 1989. It shows the same bit-for-bit parity. It also has a montage
+that names one derivation twice, the case `EdfAmbiguousChannelError` exists for, which until then
+had only been tested against a fixture written for it.
 
-**Still open before 1.0.** Nothing named. The remaining work is API, not verification — see the
-0.3 note in [CHANGELOG.md](https://github.com/tayal-sarthak/edfcore/blob/main/docs/CHANGELOG.md).
+### The format author's calibration file (0.2.60)
 
-**Shipped since 0.1.6.** Min/max envelope decimation (`readEnvelope`,
-`readEnvelopeAtResolution`). BioSemi Status-byte helpers (`readTriggers`). Streaming iteration
-(`streamRecords`). Annotation queries, exact time-to-sample conversion, and text formatters for
-the header and the validation report. Chunk joining that refuses to concatenate across a gap
-(`mergeChunks`). Timeline lookup with no read (`segmentAt`, `gapAt`, `contiguityOf`). Signal
-lookup by pattern (`matchSignals`) and ordered physical bounds (`physicalRangeOf`). See
-[API: helpers](https://edfcore.vercel.app/docs/api-helpers) and
+`calib.rec` was written by Bob Kemp, the author of the EDF specification, to check that a reader
+gets both amplitude and polarity right. Its expected values come from the file's own design rather
+than from edfcore or another library: the gain is 25/1024, which is exact in binary, so digital
+`-2048` is exactly `-50 µV` and you can check it from the header by hand. edfcore returns the exact
+levels, with the negative extreme coming from the negative code. A reader that swapped the bounds
+would return plausible microvolts with the wrong sign, which inverts the clinical reading of the
+trace.
+
+### Still open before 1.0
+
+No specific items. The remaining work is on the API rather than on verification; see the 0.3 note in
 [CHANGELOG.md](https://github.com/tayal-sarthak/edfcore/blob/main/docs/CHANGELOG.md).
 
-**Still later, additive.** The `edffloat` logarithmic inverse transform, opt-in — still detected
-and rejected, because applying an inverse edfcore cannot verify against a real edffloat file is
-exactly the invention this library refuses. JSR publication.
+### Shipped since 0.1.6
+
+Min/max envelope decimation (`readEnvelope`, `readEnvelopeAtResolution`). BioSemi Status-byte
+helpers (`readTriggers`). Streaming iteration (`streamRecords`). Annotation queries, exact
+time-to-sample conversion, and text formatters for the header and the validation report. Chunk
+joining that will not concatenate across a gap (`mergeChunks`). Timeline lookup with no read
+(`segmentAt`, `gapAt`, `contiguityOf`). Signal lookup by pattern (`matchSignals`) and ordered
+physical bounds (`physicalRangeOf`). See [API: helpers](https://edfcore.vercel.app/docs/api-helpers)
+and [CHANGELOG.md](https://github.com/tayal-sarthak/edfcore/blob/main/docs/CHANGELOG.md).
+
+### Later, and additive
+
+An opt-in `edffloat` logarithmic inverse transform. edfcore detects and rejects edffloat signals for
+now, because it has no real edffloat file to verify the inverse against. Also JSR publication.
 
 ---
 
 ## Documentation
 
-The full documentation site lives in
+The documentation site is in
 [`website/`](https://github.com/tayal-sarthak/edfcore/tree/main/website), an Astro build with
-23 pages.
-It includes a **local inspector** that opens an EDF file and shows its header, channels, events
-and waveforms in your browser, with nothing uploaded.
+23 pages. It includes a local inspector that opens an EDF file in your browser and shows its
+header, channels, events and waveforms without uploading anything.
 
 ```bash
 npm install --prefix website
 npm run dev --prefix website
 ```
 
-Start with **Concepts**, which is the mental model the rest of the API follows from. Then the
-guides — one per task, from reading signals to validation — the API reference, and the background
-pages. Those include a standalone primer on the EDF format itself. There is no inventory of them
-here on purpose — the sidebar is generated from the pages themselves, so it is the list.
+Start with Concepts, which explains the model the rest of the API is built on. After that come
+the task guides (from reading signals to validation), the API reference and the background pages,
+which include a standalone primer on the EDF format. There is no inventory of them here, because
+the site's sidebar is generated from the pages.
 
 ### Deploying the site
 
 [`vercel.json`](https://github.com/tayal-sarthak/edfcore/blob/main/vercel.json) is set up so
 linking this repository to Vercel works as is.
-**Leave the Root Directory as the repository root** and don't pick a framework preset. The
+Leave the Root Directory set to the repository root and don't pick a framework preset. The
 build compiles the library first (the site imports `edfcore` from the parent package), then
 builds the site into `website/dist`.
 
@@ -449,14 +459,13 @@ Nothing needs configuring for URLs: Astro reads Vercel's own production-domain v
 sitemap and canonical links are correct on the first deploy. If you later point a custom domain
 at it, set `SITE_URL` to that origin in the project's environment variables.
 
-**Design decisions** — why the API is shaped the way it is, including the choices that look
-like bugs and are not (the pinned scaling expression, `readWindow` always returning an array,
-`scale` being `undefined` rather than fabricated) are documented on the site under
-*Background → Design decisions*.
+The reasons behind the API's shape, including choices that look like bugs but are deliberate
+(the pinned scaling expression, `readWindow` always returning an array, `scale` being `undefined`
+rather than fabricated), are on the site under *Background → Design decisions*.
 
-- [`tests/README.md`](https://github.com/tayal-sarthak/edfcore/blob/main/tests/README.md) covers
-  how the suite builds almost every fixture in memory, and why the six small EDF/BDF files under
-  `tests/corpus/golden/` are the deliberate exception.
+[`tests/README.md`](https://github.com/tayal-sarthak/edfcore/blob/main/tests/README.md) explains
+how the suite builds almost every fixture in memory, and why six small EDF/BDF files under
+`tests/corpus/golden/` are committed instead.
 
 ## License
 
